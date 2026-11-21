@@ -418,7 +418,7 @@ function Pane() {
 }
 
 export default {
-  id: ID,
+  id: 'all-sessions',
   name: 'Alla sessioner',
   defaultEnabled: true,
   register(ctx) {

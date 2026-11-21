@@ -262,14 +262,18 @@ function Pane() {
   const errors = Array.isArray(data?.errors) ? data.errors : []
 
   const rows = useMemo(() => {
-    const merge = list =>
-      (list || []).map(row => {
-        const override = pendingPin[durableId(row)]
+    // Backend levererar redan två grupper sorterade på last_active; slå ihop,
+    // applicera pinnade-överstyrningar (så en pinnad rad flyttar sig direkt)
+    // och sortera om — listan ska alltid vara nyaste aktivitet överst.
+    const all = [...(data?.pinned || []), ...(data?.recents || [])].map(row => {
+      const override = pendingPin[durableId(row)]
 
-        return typeof override === 'boolean' ? { ...row, pinned: override } : row
-      })
+      return typeof override === 'boolean' ? { ...row, pinned: override } : row
+    })
 
-    return { pinned: merge(data?.pinned), recents: merge(data?.recents) }
+    all.sort((a, b) => Number(b.last_active || 0) - Number(a.last_active || 0))
+
+    return { pinned: all.filter(row => row.pinned), recents: all.filter(row => !row.pinned) }
   }, [data, pendingPin])
 
   const open = useCallback(row => {

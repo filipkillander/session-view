@@ -21,14 +21,13 @@ import {
   SIDEBAR_TRUNCATED_LEADING,
   host,
   useQuery,
-  useQueryClient,
-  useValue
+  useQueryClient
 } from '@hermes/plugin-sdk'
 import { useCallback, useMemo, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'all-sessions'
-const QUERY_KEY = ['all-sessions', 'rows']
+const QUERY_KEY = [ID, 'rows']
 
 /** Hur många rader panelen hämtar. Backendens tak är 500. */
 const ROW_LIMIT = 500
@@ -248,19 +247,14 @@ function Pane() {
   const [bust, setBust] = useState(0)
   const [pendingPin, setPendingPin] = useState({})
 
-  // Panelen ligger som en flik i sidomenyn: när användaren står på Sessions
-  // ska den inte skanna nio profil-databaser var 20:e sekund. Läs synligheten
-  // och polla bara medan fliken faktiskt är framme; när den blir synlig igen
-  // hämtar React Query om listan.
-  const visibilityAtom = typeof host.paneVisibility === 'function' ? host.paneVisibility(`${ID}:list`) : null
-  const visible = visibilityAtom ? useValue(visibilityAtom) : true
-
+  // Panelen ligger som en flik i sidomenyn. Den pollar var 20:e sekund och
+  // hämtar om när fönstret får fokus; backendcachen (8 s) ser till att flera
+  // fönster inte mångdubblar profilskanningen.
   const query = useQuery({
     queryKey: [...QUERY_KEY, bust],
     queryFn: () => _ctx.rest(`/sessions?limit=${ROW_LIMIT}${bust ? '&fresh=1' : ''}`),
-    enabled: visible,
     staleTime: 10_000,
-    refetchInterval: visible ? 20_000 : false,
+    refetchInterval: 20_000,
     refetchOnWindowFocus: true
   })
 

@@ -1,0 +1,12 @@
+{
+  "name": "all-sessions",
+  "label": "Alla sessioner",
+  "description": "En platt lista över pinnade och opinnade sessioner från alla agenter och plattformar, sorterad på senaste aktivitet.",
+  "icon": "Zap",
+  "version": "0.1.0",
+  "entry": "plugin.js",
+  "tab": {
+    "hidden": true
+  },
+  "api": "plugin_api.py"
+}

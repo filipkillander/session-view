@@ -50,6 +50,30 @@ const rows = {
 // renderas och vad de gör, inte om Radix interna livscykel.
 const passthrough = name => function Stub(props) { return props.children }
 
+// Minimal i18n-spegel: panelen registrerar sv + en, testet växlar språk och
+// läser upp slår upp samma dot-paths som appens translator.
+const bundles = {}
+let locale = 'sv'
+
+function lookup(loc, key) {
+  let node = bundles[loc]
+
+  for (const part of key.split('.')) {
+    node = node && typeof node === 'object' ? node[part] : undefined
+  }
+
+  return node
+}
+
+function translate(key, ...args) {
+  const value = lookup(locale, key) ?? lookup('en', key)
+
+  if (typeof value === 'function') return value(...args)
+  if (typeof value === 'string') return value
+
+  return key
+}
+
 const sdk = synthetic(
   'sdk',
   [
@@ -66,6 +90,7 @@ const sdk = synthetic(
     'SIDEBAR_TRUNCATED_LEADING',
     'SessionStatusDot',
     'host',
+    'usePluginI18n',
     'useQuery',
     'useQueryClient'
   ],
@@ -73,6 +98,7 @@ const sdk = synthetic(
     module.setExport('Codicon', function Codicon() {})
     module.setExport('PANES_AREA', 'panes')
     module.setExport('SIDEBAR_TRUNCATED_LEADING', 'leading-[1.35]')
+    module.setExport('usePluginI18n', () => translate)
     module.setExport('SessionStatusDot', function SessionStatusDot(props) {
       calls.push({ kind: 'status-dot', storedSessionId: props.storedSessionId })
     })
@@ -146,6 +172,16 @@ assert.equal(plugin.name, 'Alla sessioner')
 assert.equal(plugin.defaultEnabled, true)
 
 plugin.register({
+  i18n: {
+    register(messages) {
+      for (const [id, bundle] of Object.entries(messages)) {
+        bundles[id] = { ...(bundles[id] || {}), ...bundle }
+      }
+
+      return () => {}
+    },
+    t: translate
+  },
   onDispose() {},
   register(item) {
     contributions.push(item)
@@ -170,6 +206,20 @@ assert.equal(pane.area, 'panes')
 assert.equal(pane.data.placement, 'left')
 assert.equal(pane.title, 'Alla')
 assert.ok(pane.data.width)
+
+// Fliken är stängfri men alltid återöppningsbar (hideOnly + zonens meny/⌘K).
+assert.equal(pane.data.hideOnly, true, 'hideOnly-flik')
+assert.equal(pane.data.collapsible, true, 'följer sidomenyns kollaps')
+
+// Båda språken är registrerade och skiljer sig åt.
+assert.ok(bundles.sv && bundles.en, 'sv + en registrerade')
+assert.equal(bundles.sv.tab, 'Alla')
+assert.equal(bundles.en.tab, 'All')
+assert.equal(bundles.sv.archive, 'Arkivera')
+assert.equal(bundles.en.archive, 'Archive')
+assert.equal(bundles.en.tool, undefined)
+assert.equal(bundles.en.platform.tool, 'Tools')
+assert.equal(bundles.sv.platform.tool, 'Verktyg')
 
 // Rendera hela trädet: Pane returnerar element för SessionRow, och noteringen
 // skapas inuti den komponenten.
@@ -248,6 +298,26 @@ assert.ok(text.includes('Arkivera'), 'arkivera i radmenyn')
 assert.ok(text.includes('Flytta till projekt'), 'projektval i radmenyn')
 assert.ok(text.includes('Avpinna'), 'avpinna för pinnad rad')
 assert.ok(text.includes('Pinna'), 'pinna för opinnad rad')
+
+// Flikens etikett: språkstyrd och med panelens märke.
+const tabNode = pane.data.tabTitle()
+assert.equal(renderText(tabNode).join(''), 'Alla')
+assert.ok(
+  collect(tabNode, node => node.type === 'svg').length === 1,
+  'fliken bär panelens märke'
+)
+
+// Engelska: samma panel, engelska strängar (appens språk styr).
+locale = 'en'
+const english = renderText(pane.render()).join(' | ')
+assert.ok(english.includes('All sessions'), 'engelsk panelrubrik')
+assert.ok(english.includes('Pinned'), 'engelsk sektion')
+assert.ok(english.includes('Recent'), 'engelsk sektion')
+assert.ok(english.includes('Archive'), 'engelsk meny')
+assert.ok(english.includes('Move to project'), 'engelsk meny')
+assert.ok(english.includes('Unpin'), 'engelsk pin-etikett')
+assert.equal(renderText(pane.data.tabTitle()).join(''), 'All')
+locale = 'sv'
 
 // Panelen hämtar allt från pluginets egen backend, aldrig sidomenyns store.
 assert.ok(calls.some(call => call.kind === 'rest' && call.path.startsWith('/sessions?limit=')))

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="Alla sessioner">
+  <title>Alla sessioner</title>
+  <g fill="currentColor">
+    <circle cx="2.4" cy="4" r="1.5"/>
+    <rect x="5.4" y="3.15" width="9.6" height="1.7" rx="0.85"/>
+    <circle cx="2.4" cy="8" r="1.1" fill-opacity="0.55"/>
+    <rect x="5.4" y="7.15" width="9.6" height="1.7" rx="0.85" fill-opacity="0.72"/>
+    <circle cx="2.4" cy="12" r="1.1" fill-opacity="0.35"/>
+    <rect x="5.4" y="11.15" width="9.6" height="1.7" rx="0.85" fill-opacity="0.48"/>
+  </g>
+</svg>

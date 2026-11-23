@@ -14,6 +14,10 @@
  * `host.sessions.pin`, arkivering och projektflytt via gateway-RPC
  * (`session.archive`, `session.workspace.move`) — samma anrop som appens egna
  * radmeny gör.
+ *
+ * Fliken är `hideOnly`: ingen stängknapp. Den visas/döljs via zonens meny
+ * eller den ⌘K-rad appen registrerar för varje hideOnly-flik, och kan alltid
+ * tas tillbaka. Texterna följer appens språk via `ctx.i18n` (sv + en).
  */
 
 import {
@@ -30,6 +34,7 @@ import {
   SIDEBAR_TRUNCATED_LEADING,
   SessionStatusDot,
   host,
+  usePluginI18n,
   useQuery,
   useQueryClient
 } from '@hermes/plugin-sdk'
@@ -55,28 +60,6 @@ const PROFILE_LABELS = {
   research: 'Research',
   review: 'Review',
   spark: 'Spark'
-}
-
-const PLATFORM_LABELS = {
-  api_server: 'API',
-  chrome: 'Chrome',
-  cli: 'Terminal',
-  cron: 'Cron',
-  desktop: 'Desktop',
-  discord: 'Discord',
-  email: 'Mail',
-  gui: 'Desktop',
-  kanban: 'Kanban',
-  local: 'Terminal',
-  oneshot: 'Auto',
-  photon: 'Photon',
-  slack: 'Slack',
-  telegram: 'Telegram',
-  tool: 'Verktyg',
-  tui: 'Terminal',
-  web: 'Web',
-  webhook: 'Webhook',
-  whatsapp: 'WhatsApp'
 }
 
 const PLATFORM_ICONS = {
@@ -128,16 +111,126 @@ const PLATFORM_COLORS = {
   whatsapp: '#4ade80'
 }
 
+/**
+ * Panelens egna texter, registrerade via `ctx.i18n.register`. `en` är basen
+ * (används när appens språk saknar en sträng), `sv` är Filips språk.
+ */
+const MESSAGES = {
+  en: {
+    archive: 'Archive',
+    archiveFailed: 'Could not archive the session',
+    archived: 'Session archived',
+    empty: 'No sessions yet.',
+    loadError: 'Could not read the sessions',
+    moveBusy: 'This session is working right now. Move it when it finishes.',
+    moveFailed: 'Could not move the session',
+    moveLoading: 'Loading projects…',
+    moveNoProjects: 'No other projects',
+    moveToProject: 'Move to project',
+    moved: label => `Moved to ${label}`,
+    now: 'now',
+    pin: 'Pin',
+    pinAction: title => `Pin ${title}`,
+    pinned: 'Pinned',
+    pinFailed: 'Could not pin the session',
+    platform: {
+      api_server: 'API',
+      chrome: 'Chrome',
+      cli: 'Terminal',
+      cron: 'Cron',
+      desktop: 'Desktop',
+      discord: 'Discord',
+      email: 'Mail',
+      gui: 'Desktop',
+      kanban: 'Kanban',
+      local: 'Terminal',
+      oneshot: 'Auto',
+      photon: 'Photon',
+      slack: 'Slack',
+      telegram: 'Telegram',
+      tool: 'Tools',
+      tui: 'Terminal',
+      web: 'Web',
+      webhook: 'Webhook',
+      whatsapp: 'WhatsApp'
+    },
+    profilesError: count => `${count} profile(s) could not be read`,
+    recents: 'Recent',
+    refresh: 'Refresh',
+    refreshLabel: 'Refresh the list',
+    tab: 'All',
+    title: 'All sessions',
+    unpin: 'Unpin',
+    unpinAction: title => `Unpin ${title}`,
+    unpinFailed: 'Could not unpin the session',
+    untitled: 'Untitled session'
+  },
+  sv: {
+    archive: 'Arkivera',
+    archiveFailed: 'Kunde inte arkivera sessionen',
+    archived: 'Sessionen arkiverad',
+    empty: 'Inga sessioner än.',
+    loadError: 'Kunde inte läsa sessionerna',
+    moveBusy: 'Sessionen arbetar just nu. Flytta den när den är klar.',
+    moveFailed: 'Kunde inte flytta sessionen',
+    moveLoading: 'Läser projekt…',
+    moveNoProjects: 'Inga andra projekt',
+    moveToProject: 'Flytta till projekt',
+    moved: label => `Flyttad till ${label}`,
+    now: 'nu',
+    pin: 'Pinna',
+    pinAction: title => `Pinna ${title}`,
+    pinned: 'Pinnade',
+    pinFailed: 'Kunde inte pinna sessionen',
+    platform: {
+      api_server: 'API',
+      chrome: 'Chrome',
+      cli: 'Terminal',
+      cron: 'Cron',
+      desktop: 'Desktop',
+      discord: 'Discord',
+      email: 'Mail',
+      gui: 'Desktop',
+      kanban: 'Kanban',
+      local: 'Terminal',
+      oneshot: 'Auto',
+      photon: 'Photon',
+      slack: 'Slack',
+      telegram: 'Telegram',
+      tool: 'Verktyg',
+      tui: 'Terminal',
+      web: 'Web',
+      webhook: 'Webhook',
+      whatsapp: 'WhatsApp'
+    },
+    profilesError: count => `${count} profil(er) kunde inte läsas`,
+    recents: 'Senaste',
+    refresh: 'Uppdatera',
+    refreshLabel: 'Uppdatera listan',
+    tab: 'Alla',
+    title: 'Alla sessioner',
+    unpin: 'Avpinna',
+    unpinAction: title => `Avpinna ${title}`,
+    unpinFailed: 'Kunde inte avpinna sessionen',
+    untitled: 'Namnlös session'
+  }
+}
+
 let _ctx = null
 const _projectCache = new Map()
+
+/** Modulnivå-översättare för handlers (icke-reaktiv; React använder hooken). */
+function tr(key, ...args) {
+  return _ctx?.i18n?.t ? _ctx.i18n.t(key, ...args) : key
+}
 
 // ── formattering ───────────────────────────────────────────────────────────
 
 /** Sidomenyns egen ålderstext: "nu", "5m", "3h", "2d". Sekunder in. */
-function formatAge(seconds) {
+function formatAge(seconds, nowLabel) {
   const delta = Date.now() - Number(seconds || 0) * 1000
 
-  if (!Number.isFinite(delta) || delta < 60_000) return 'nu'
+  if (!Number.isFinite(delta) || delta < 60_000) return nowLabel
 
   const minutes = Math.floor(delta / 60_000)
   if (minutes < 60) return `${minutes}m`
@@ -151,14 +244,14 @@ function formatAge(seconds) {
   return `${Math.floor(days / 30)}mån`
 }
 
-function titleOf(row) {
+function titleOf(row, t) {
   const title = typeof row?.title === 'string' ? row.title.trim() : ''
   if (title) return title
 
   const preview = typeof row?.preview === 'string' ? row.preview.replace(/\s+/g, ' ').trim() : ''
   if (preview) return preview
 
-  return 'Namnlös session'
+  return t('untitled')
 }
 
 function profileLabel(profile) {
@@ -172,9 +265,12 @@ function platformOf(row) {
   return String(row?.handoff_platform || row?.source || '').toLowerCase()
 }
 
-function platformLabel(source) {
-  if (!source) return 'Desktop'
-  if (PLATFORM_LABELS[source]) return PLATFORM_LABELS[source]
+function platformLabel(source, t) {
+  if (!source) return t('platform.desktop')
+
+  const key = `platform.${source}`
+  const known = t(key)
+  if (known !== key) return known
 
   const words = source.replace(/_/g, ' ')
 
@@ -190,8 +286,12 @@ function durableId(row) {
 }
 
 /** "Lumi · Discord · 2h" — agenten, plattformen och senaste aktivitet. */
-function noteFor(row) {
-  return [profileLabel(row?.profile), platformLabel(platformOf(row)), formatAge(row?.last_active)].join(' · ')
+function noteFor(row, t) {
+  return [
+    profileLabel(row?.profile),
+    platformLabel(platformOf(row), t),
+    formatAge(row?.last_active, t('now'))
+  ].join(' · ')
 }
 
 /**
@@ -206,7 +306,7 @@ function profileArg(row) {
   return own && own !== active ? { profile: own } : {}
 }
 
-// ── projekt ────────────────────────────────────────────────────────────────
+// ── profilens projekt ──────────────────────────────────────────────────────
 
 function normalizeProjects(payload) {
   const projects = Array.isArray(payload?.projects) ? payload.projects : []
@@ -253,6 +353,39 @@ function loadProjects(profile) {
   return pending
 }
 
+// ── identitet ──────────────────────────────────────────────────────────────
+
+/** Panelens märke: tre rader med en pinnad överst. Ärver textfärgen. */
+function PluginMark({ className }) {
+  return jsx('svg', {
+    'aria-hidden': 'true',
+    className,
+    fill: 'none',
+    viewBox: '0 0 16 16',
+    children: [
+      jsx('circle', { cx: 2.4, cy: 4, fill: 'currentColor', r: 1.5 }),
+      jsx('rect', { fill: 'currentColor', height: 1.7, rx: 0.85, width: 9.6, x: 5.4, y: 3.15 }),
+      jsx('circle', { cx: 2.4, cy: 8, fill: 'currentColor', opacity: 0.55, r: 1.1 }),
+      jsx('rect', { fill: 'currentColor', height: 1.7, opacity: 0.72, rx: 0.85, width: 9.6, x: 5.4, y: 7.15 }),
+      jsx('circle', { cx: 2.4, cy: 12, fill: 'currentColor', opacity: 0.35, r: 1.1 }),
+      jsx('rect', { fill: 'currentColor', height: 1.7, opacity: 0.48, rx: 0.85, width: 9.6, x: 5.4, y: 11.15 })
+    ]
+  })
+}
+
+/** Flikens etikett — läses om vid språkbyte, till skillnad från `title`. */
+function PaneTabTitle() {
+  const t = usePluginI18n(ID)
+
+  return jsxs('span', {
+    className: 'flex min-w-0 items-center gap-1',
+    children: [
+      jsx(PluginMark, { className: 'size-3 shrink-0 opacity-80' }),
+      jsx('span', { className: 'truncate', children: t('tab') })
+    ]
+  })
+}
+
 // ── komponenter ────────────────────────────────────────────────────────────
 
 function SectionLabel({ children, count }) {
@@ -279,7 +412,7 @@ function SectionLabel({ children, count }) {
 }
 
 /** Projektraderna i radmenyns undermeny. Montera bara när menyn är öppen. */
-function MoveToProjectItems({ onMove, row }) {
+function MoveToProjectItems({ onMove, row, t }) {
   const [state, setState] = useState({ projects: [], status: 'loading' })
 
   useEffect(() => {
@@ -295,28 +428,21 @@ function MoveToProjectItems({ onMove, row }) {
   }, [row?.profile])
 
   if (state.status === 'loading') {
-    return jsx(ContextMenuItem, { disabled: true, children: 'Läser projekt…' })
+    return jsx(ContextMenuItem, { disabled: true, children: t('moveLoading') })
   }
 
   if (!state.projects.length) {
-    return jsx(ContextMenuItem, { disabled: true, children: 'Inga andra projekt' })
+    return jsx(ContextMenuItem, { disabled: true, children: t('moveNoProjects') })
   }
 
   return jsxs('div', {
     children: state.projects.map(project =>
-      jsx(
-        ContextMenuItem,
-        {
-          onSelect: () => onMove(row, project),
-          children: project.label
-        },
-        project.id
-      )
+      jsx(ContextMenuItem, { onSelect: () => onMove(row, project), children: project.label }, project.id)
     )
   })
 }
 
-function SessionMenu({ onArchive, onMove, onTogglePin, row }) {
+function SessionMenu({ onArchive, onMove, onTogglePin, row, t }) {
   const pinned = Boolean(row.pinned)
 
   return jsxs(ContextMenuContent, {
@@ -328,7 +454,7 @@ function SessionMenu({ onArchive, onMove, onTogglePin, row }) {
           className: 'flex items-center gap-2',
           children: [
             jsx(Codicon, { name: pinned ? 'pinned' : 'pin', size: '0.8125rem' }),
-            jsx('span', { children: pinned ? 'Avpinna' : 'Pinna' })
+            jsx('span', { children: pinned ? t('unpin') : t('pin') })
           ]
         })
       }),
@@ -339,13 +465,13 @@ function SessionMenu({ onArchive, onMove, onTogglePin, row }) {
               className: 'flex items-center gap-2',
               children: [
                 jsx(Codicon, { name: 'folder', size: '0.8125rem' }),
-                jsx('span', { children: 'Flytta till projekt' })
+                jsx('span', { children: t('moveToProject') })
               ]
             })
           }),
           jsx(ContextMenuSubContent, {
             className: 'w-48',
-            children: jsx(MoveToProjectItems, { onMove, row })
+            children: jsx(MoveToProjectItems, { onMove, row, t })
           })
         ]
       }),
@@ -356,7 +482,7 @@ function SessionMenu({ onArchive, onMove, onTogglePin, row }) {
           className: 'flex items-center gap-2',
           children: [
             jsx(Codicon, { name: 'archive', size: '0.8125rem' }),
-            jsx('span', { children: 'Arkivera' })
+            jsx('span', { children: t('archive') })
           ]
         })
       })
@@ -364,13 +490,13 @@ function SessionMenu({ onArchive, onMove, onTogglePin, row }) {
   })
 }
 
-function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row }) {
+function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
   const pinned = Boolean(row.pinned)
   const source = platformOf(row)
   const icon = PLATFORM_ICONS[source] || 'comment'
   const color = platformColor(source)
-  const title = titleOf(row)
-  const note = noteFor(row)
+  const title = titleOf(row, t)
+  const note = noteFor(row, t)
 
   return jsxs(ContextMenu, {
     children: [
@@ -420,8 +546,8 @@ function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row }) {
             }),
             jsx('button', {
               type: 'button',
-              'aria-label': pinned ? `Avpinna ${title}` : `Pinna ${title}`,
-              title: pinned ? 'Avpinna' : 'Pinna',
+              'aria-label': pinned ? t('unpinAction', title) : t('pinAction', title),
+              title: pinned ? t('unpin') : t('pin'),
               className: pinned
                 ? 'absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-[4px] text-(--ui-accent) hover:bg-(--ui-control-hover-background)'
                 : 'absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-[4px] text-(--ui-text-tertiary) opacity-0 hover:bg-(--ui-control-hover-background) group-hover/row:opacity-100',
@@ -435,7 +561,7 @@ function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row }) {
           ]
         })
       }),
-      jsx(SessionMenu, { onArchive, onMove, onTogglePin, row })
+      jsx(SessionMenu, { onArchive, onMove, onTogglePin, row, t })
     ]
   })
 }
@@ -448,6 +574,7 @@ function RowSkeleton({ key }) {
 }
 
 function Pane() {
+  const t = usePluginI18n(ID)
   const queryClient = useQueryClient()
   const [bust, setBust] = useState(0)
   const [pendingPin, setPendingPin] = useState({})
@@ -513,7 +640,7 @@ function Pane() {
 
           return copy
         })
-        host.notifyError?.(`Kunde inte ${next ? 'pinna' : 'avpinna'} sessionen`, String(error))
+        host.notifyError?.(error, next ? tr('pinFailed') : tr('unpinFailed'))
 
         return
       }
@@ -544,7 +671,7 @@ function Pane() {
 
       Promise.resolve(host.request('session.archive', { archived: true, session_id: id, ...profileArg(row) }))
         .then(() => {
-          host.notify?.({ durationMs: 2_000, kind: 'success', message: 'Sessionen arkiverad' })
+          host.notify?.({ durationMs: 2_000, kind: 'success', message: tr('archived') })
           refresh()
         })
         .catch(error => {
@@ -554,7 +681,7 @@ function Pane() {
 
             return copy
           })
-          host.notifyError?.(error, 'Kunde inte arkivera sessionen')
+          host.notifyError?.(error, tr('archiveFailed'))
         })
     },
     [refresh]
@@ -571,16 +698,13 @@ function Pane() {
       })
     )
       .then(() => {
-        host.notify?.({ durationMs: 2_500, kind: 'success', message: `Flyttad till ${project.label}` })
+        host.notify?.({ durationMs: 2_500, kind: 'success', message: tr('moved', project.label) })
       })
       .catch(error => {
         const detail = `${error?.message || error}`
         const busy = /session_busy|busy/i.test(detail)
 
-        host.notifyError?.(
-          error,
-          busy ? 'Sessionen arbetar just nu — flytta den när den är klar' : 'Kunde inte flytta sessionen'
-        )
+        host.notifyError?.(error, busy ? tr('moveBusy') : tr('moveFailed'))
       })
   }, [])
 
@@ -595,7 +719,8 @@ function Pane() {
     onArchive: archive,
     onMove: moveToProject,
     onOpen: open,
-    onTogglePin: togglePin
+    onTogglePin: togglePin,
+    t
   }
 
   return jsxs('div', {
@@ -607,9 +732,10 @@ function Pane() {
           jsxs('div', {
             className: 'flex min-w-0 items-center gap-1.5',
             children: [
+              jsx(PluginMark, { className: 'size-3.5 shrink-0 text-(--theme-primary)' }),
               jsx('span', {
                 className: 'truncate text-[0.75rem] font-medium text-(--ui-text-secondary)',
-                children: 'Alla sessioner'
+                children: t('title')
               }),
               data
                 ? jsx('span', {
@@ -621,8 +747,8 @@ function Pane() {
           }),
           jsx('button', {
             type: 'button',
-            'aria-label': 'Uppdatera listan',
-            title: 'Uppdatera',
+            'aria-label': t('refreshLabel'),
+            title: t('refresh'),
             className:
               'grid size-6 shrink-0 place-items-center rounded-[4px] text-(--ui-text-tertiary) hover:bg-(--ui-control-hover-background) hover:text-foreground',
             onClick: retry,
@@ -648,7 +774,7 @@ function Pane() {
                 children: [
                   jsx('div', {
                     className: 'text-[0.75rem] font-medium text-(--ui-text-secondary)',
-                    children: 'Kunde inte läsa sessionerna'
+                    children: t('loadError')
                   }),
                   jsx('div', {
                     className: 'mt-1 break-words text-[0.6875rem] text-(--ui-text-quaternary)',
@@ -660,13 +786,13 @@ function Pane() {
           errors.length && data
             ? jsx('div', {
                 className: 'mx-1 mt-1 text-[0.6875rem] text-(--ui-text-quaternary)',
-                children: `${errors.length} profil(er) kunde inte läsas`
+                children: t('profilesError', errors.length)
               })
             : null,
           rows.pinned.length
             ? jsxs('div', {
                 children: [
-                  jsx(SectionLabel, { count: rows.pinned.length, children: 'Pinnade' }),
+                  jsx(SectionLabel, { count: rows.pinned.length, children: t('pinned') }),
                   rows.pinned.map(row => jsx(SessionRow, { row, ...rowProps }, durableId(row)))
                 ]
               })
@@ -674,7 +800,7 @@ function Pane() {
           rows.recents.length
             ? jsxs('div', {
                 children: [
-                  jsx(SectionLabel, { count: rows.recents.length, children: 'Senaste' }),
+                  jsx(SectionLabel, { count: rows.recents.length, children: t('recents') }),
                   rows.recents.map(row => jsx(SessionRow, { row, ...rowProps }, durableId(row)))
                 ]
               })
@@ -682,7 +808,7 @@ function Pane() {
           data && !total && !errors.length
             ? jsx('div', {
                 className: 'px-2 pt-3 text-[0.75rem] text-(--ui-text-quaternary)',
-                children: 'Inga sessioner än.'
+                children: t('empty')
               })
             : null
         ]
@@ -698,11 +824,29 @@ export default {
   register(ctx) {
     _ctx = ctx
 
+    // Panelens egna strängar; appens aktiva språk väljer bundle.
+    ctx.i18n?.register(MESSAGES)
+
+    const label = () => (_ctx?.i18n?.t ? _ctx.i18n.t('tab') : 'All')
+
     ctx.register({
       id: 'list',
       area: PANES_AREA,
-      title: 'Alla',
-      data: { placement: 'left', width: '300px', minWidth: '240px' },
+      // `title` läses vid registreringen (menyer, drag-ghosts); fliken själv
+      // renderar `tabTitle` så etiketten följer ett språkbyte.
+      title: label(),
+      data: {
+        placement: 'left',
+        // Följer sidomenyns kollaps i smala fönster i stället för att bli kvar.
+        collapsible: true,
+        // Ingen stängknapp: fliken visas/döljs (zonens meny + appens ⌘K-rad
+        // för hideOnly-flikar) och kan alltid tas tillbaka.
+        hideOnly: true,
+        width: '300px',
+        minWidth: '240px',
+        tabTitle: () => jsx(PaneTabTitle, {}),
+        tabTitleText: label
+      },
       render: () => jsx(Pane, {})
     })
 

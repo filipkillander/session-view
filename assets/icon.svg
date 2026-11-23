@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Alla sessioner">
+  <title>Alla sessioner</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f5bff"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="0.6" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="116" fill="url(#gloss)"/>
+  <rect x="1" y="1" width="510" height="510" rx="115" fill="none" stroke="#ffffff" stroke-opacity="0.14"/>
+
+  <!-- pinnad rad: högst kontrast, längst stapel -->
+  <circle cx="132" cy="180" r="26" fill="#ffffff"/>
+  <rect x="188" y="152" width="212" height="56" rx="28" fill="#ffffff"/>
+
+  <!-- rad 2 -->
+  <circle cx="132" cy="268" r="21" fill="#ffffff" fill-opacity="0.85"/>
+  <rect x="188" y="244" width="184" height="48" rx="24" fill="#ffffff" fill-opacity="0.85"/>
+
+  <!-- rad 3 -->
+  <circle cx="132" cy="356" r="21" fill="#ffffff" fill-opacity="0.62"/>
+  <rect x="188" y="332" width="148" height="48" rx="24" fill="#ffffff" fill-opacity="0.62"/>
+</svg>

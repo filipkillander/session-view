@@ -1,24 +1,39 @@
-# Alla sessioner
+<p align="center">
+  <img src="assets/icon.svg" alt="" width="104" height="104">
+</p>
 
-En platt sessionlista i Hermes Desktop-sidomenyn: pinnade sessioner överst,
-sedan alla andra, sorterade på senaste aktivitet och med agent + plattform +
-ålder som liten notering under titeln.
+<h1 align="center">Alla sessioner · All sessions</h1>
 
-Sidomenyn delar i dag upp sessioner per projekt, per meddelandeplattform
-(Discord, Telegram, …) och per gateway-profil. Den här panelen tar bort den
-uppdelningen: en lista, alla agenter, alla plattformar.
+<p align="center">
+  One flat session list in the Hermes Desktop sidebar: every agent, every
+  platform, one list. Pinnade överst, senaste aktivitet därnäst.
+</p>
+
+**English.** The Hermes sidebar splits conversations by project, by messaging
+platform and by gateway profile. This pane removes the split: pinned sessions
+first, then everything else by last activity, with a live status dot, a colour
+per platform, and a right-click menu for pin, move-to-project and archive.
+The UI follows the app's language (Swedish and English ship in the plugin).
+
+**Svenska.** En platt sessionlista i Hermes Desktop-sidomenyn: pinnade
+sessioner överst, sedan alla andra sorterade på senaste aktivitet, med
+agent + plattform + ålder under titeln. Panelen skriver bara genom appens egna
+dörrar (pin-store, `session.archive`, `session.workspace.move`).
 
 ## Architecture
 
 - Desktop source: `desktop-plugins/all-sessions/plugin.js` — en pane med
-  `placement: 'left'`, alltså en flik i vänsterzonen bredvid Sessions.
+  `placement: 'left'`, alltså en flik i vänsterzonen bredvid Sessions. Fliken är
+  `hideOnly`: ingen stängknapp, den visas/döljs och kan alltid tas tillbaka.
 - Backend source: `dashboard/` (hidden Dashboard-plugin) med två rutter:
   `/health` och `/sessions`.
 - `/sessions` läser samma korsprofil-lista som sidomenyn använder
   (`GET /api/profiles/sessions` med `order=recent`, `profile=all`), och
   projicerar raderna till de fält panelen renderar. Inget skrivs i backend.
-- Panelen skriver bara pin/unpin, och det går genom appens egen
-  `host.sessions.pin` — samma store som radens ⇧-klick.
+- Panelen skriver pin/unpin via `host.sessions.pin` (samma store som radens
+  ⇧-klick), samt arkivering och projektflytt via gateway-RPC:erna
+  `session.archive` respektive `session.workspace.move` — samma anrop som
+  appens egen radmeny gör.
 
 Desktop-halvan och gateway-halvan kan ligga på olika maskiner. Lös varje mål
 för sig.
@@ -27,19 +42,31 @@ för sig.
 
 - Pinnade sessioner först (även pinnade som ligger utanför sidomenyns fönster).
 - Därefter alla andra, nyaste aktivitet överst.
-- Raden inleds med appens egen statusprick (`SessionStatusDot`) och en
-  plattformsikon med egen färg per plattformsfamilj.
+- Raden inleds med appens egen statusprick (`SessionStatusDot`): arbetar,
+  tystnad, väntar på dig, klar-osedd eller inaktiv — samma prick som sidomenyns
+  sessioner.
+- Plattformsikonen har en egen färg per plattformsfamilj (Discord, Telegram,
+  Mail, Cron, Terminal, Desktop, Web, …).
 - Under titeln står noteringen `Agent · Plattform · Ålder` (`Lumi · Discord ·
   2h`). Det är radens enda tidsangivelse. Handoff-sessioner visar
   ursprungsplattformen.
 - Klick öppnar sessionen och soft-swappar till dess profil vid behov.
 - Hovring visar en pin-knapp; pinnade rader visar den alltid.
 - Högerklick (eller menytangenten) ger radmenyn: pinna/avpinna, flytta till
-  projekt och arkivera. Samma skrivvägar som appens egna radmeny använder.
+  projekt (profilens projekt via `projects.list`) och arkivera. Arkiverad rad
+  lämnar listan direkt; en misslyckad arkivering tar tillbaka den.
 - Panelen pollar bara medan fliken är synlig (20 s), och hämtar om direkt när
   den blir synlig igen.
 - Cron-körningar är undantagna som standard (`include_cron=0`) eftersom de har
   en egen yta i sidomenyn.
+
+### Om fliken försvinner
+
+Fliken har ingen stängknapp. Är den dold: öppna kommandopaletten (⌘K) och kör
+raden för fliken (appen registrerar en visa/dölj-rad för varje `hideOnly`-flik),
+eller använd zonens meny för flikar. Är pluginets Desktop-halva avstängd i
+Inställningar → Plugins: slå på den igen och kör `Reload desktop plugins` i
+paletten (eller ⌘R).
 
 ## Verify
 
@@ -48,8 +75,9 @@ scripts/verify.sh
 ```
 
 Verifieraren är isolerad: den kontrollerar pluginsyntax, backend-kontraktet
-(projektion, sortering, felvägar) och Desktop-renderingen mot stubbar. Inga
-nätverks- eller runtime-anrop.
+(projektion, sortering, felvägar) och Desktop-renderingen mot stubbar — inklusive
+att åldern bara renderas en gång, att båda språkbundlarna finns och att
+arkiv/flytt går via rätt RPC. Inga nätverks- eller runtime-anrop.
 
 ## Desktop install
 

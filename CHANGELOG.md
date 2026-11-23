@@ -4,6 +4,17 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.3.0 - 2026-11-23
+
+- Panelen är tvåspråkig: svenska och engelska registreras som `ctx.i18n`-bundles
+  och följer appens språk, inklusive flikens etikett och menyerna.
+- Fliken är `hideOnly`: ingen stängknapp, den visas/döljs via zonens meny eller
+  appens ⌘K-rad för hideOnly-flikar och kan alltid tas tillbaka. `collapsible`
+  så att den följer sidomenyns kollaps i smala fönster i stället för att bli kvar.
+- Panelen har ett eget märke (tre rader, pinnad överst) i fliken och i
+  panelhuvudet, plus `assets/icon.svg` och `assets/mark.svg` för repo/produkt.
+- Pin-fel visar nu en läsbar notis i stället för att bara rulla tillbaka raden.
+
 ## 0.2.0 - 2026-11-23
 
 - Raden visar senaste aktivitet EN gång: den högra tidskolumnen är borta,

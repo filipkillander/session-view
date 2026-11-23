@@ -204,7 +204,7 @@ const pane = contributions[0]
 assert.equal(pane.id, 'list')
 assert.equal(pane.area, 'panes')
 assert.equal(pane.data.placement, 'left')
-assert.equal(pane.title, 'Alla')
+assert.equal(pane.title, 'Alla sessioner')
 assert.ok(pane.data.width)
 
 // Fliken är stängfri men alltid återöppningsbar (hideOnly + zonens meny/⌘K).

@@ -828,13 +828,14 @@ export default {
     ctx.i18n?.register(MESSAGES)
 
     const label = () => (_ctx?.i18n?.t ? _ctx.i18n.t('tab') : 'All')
+    const longTitle = () => (_ctx?.i18n?.t ? _ctx.i18n.t('title') : 'All sessions')
 
     ctx.register({
       id: 'list',
       area: PANES_AREA,
-      // `title` läses vid registreringen (menyer, drag-ghosts); fliken själv
-      // renderar `tabTitle` så etiketten följer ett språkbyte.
-      title: label(),
+      // `title` läses vid registreringen (zonmenyns visa/dölj-rad och ⌘K-raden
+      // "Visa <title>"); fliken själv renderar `tabTitle` med kort etikett.
+      title: longTitle(),
       data: {
         placement: 'left',
         // Följer sidomenyns kollaps i smala fönster i stället för att bli kvar.

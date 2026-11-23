@@ -4,6 +4,20 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.2.0 - 2026-11-23
+
+- Raden visar senaste aktivitet EN gång: den högra tidskolumnen är borta,
+  kvar är noteringen under titeln.
+- Plattformsikonen har en egen färg per plattformsfamilj (Discord, Telegram,
+  Mail, Cron, Terminal, …), vald för att läsas på både ljus och mörk bakgrund.
+- Raden inleds med appens egen `SessionStatusDot`, keyad på radens stored-id:
+  samma arbetar/pausad/väntar-på-dig/finished-unread-prick som sidomenyns
+  sessioner, i stället för en egen statusfärg.
+- Högerklick på en rad ger samma sorts meny som sidomenyns sessioner: pinna/
+  avpinna, flytta till projekt (profilens projekt via `projects.list` +
+  `session.workspace.move`) och arkivera (`session.archive`). Arkiverade rader
+  lämnar listan direkt och en misslyckad arkivering tar tillbaka raden.
+
 ## 0.1.0 - 2026-11-22
 
 - Panel i vänsterzonen (flik bredvid Sessions) med en platt lista: pinnade

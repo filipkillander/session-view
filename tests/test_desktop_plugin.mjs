@@ -46,19 +46,60 @@ const rows = {
   count: 2
 }
 
+// Radmenyns komponenter är rena stubbar: testet bryr sig om vilka val som
+// renderas och vad de gör, inte om Radix interna livscykel.
+const passthrough = name => function Stub(props) { return props.children }
+
 const sdk = synthetic(
   'sdk',
-  ['Codicon', 'PANES_AREA', 'SIDEBAR_ROW_LEAD', 'SIDEBAR_TRUNCATED_LEADING', 'host', 'useQuery', 'useQueryClient', 'useValue'],
+  [
+    'Codicon',
+    'ContextMenu',
+    'ContextMenuContent',
+    'ContextMenuItem',
+    'ContextMenuSeparator',
+    'ContextMenuSub',
+    'ContextMenuSubContent',
+    'ContextMenuSubTrigger',
+    'ContextMenuTrigger',
+    'PANES_AREA',
+    'SIDEBAR_TRUNCATED_LEADING',
+    'SessionStatusDot',
+    'host',
+    'useQuery',
+    'useQueryClient'
+  ],
   module => {
     module.setExport('Codicon', function Codicon() {})
     module.setExport('PANES_AREA', 'panes')
-    module.setExport('SIDEBAR_ROW_LEAD', 'grid size-3.5 shrink-0 place-items-center')
     module.setExport('SIDEBAR_TRUNCATED_LEADING', 'leading-[1.35]')
+    module.setExport('SessionStatusDot', function SessionStatusDot(props) {
+      calls.push({ kind: 'status-dot', storedSessionId: props.storedSessionId })
+    })
+    module.setExport('ContextMenu', passthrough('ContextMenu'))
+    module.setExport('ContextMenuContent', passthrough('ContextMenuContent'))
+    module.setExport('ContextMenuItem', passthrough('ContextMenuItem'))
+    module.setExport('ContextMenuSeparator', passthrough('ContextMenuSeparator'))
+    module.setExport('ContextMenuSub', passthrough('ContextMenuSub'))
+    module.setExport('ContextMenuSubContent', passthrough('ContextMenuSubContent'))
+    module.setExport('ContextMenuSubTrigger', passthrough('ContextMenuSubTrigger'))
+    module.setExport('ContextMenuTrigger', passthrough('ContextMenuTrigger'))
     module.setExport('host', {
-      notifyError() {},
+      notify(payload) {
+        calls.push({ kind: 'notify', payload })
+      },
+      notifyError(error, message) {
+        calls.push({ kind: 'notify-error', error: String(error), message })
+      },
       openSession(id, options) {
         calls.push({ kind: 'open', id, options })
       },
+      request(method, params) {
+        calls.push({ kind: 'request', method, params })
+
+        return Promise.resolve({ ok: true, projects: [] })
+      },
+      state: { profile: { get: () => 'lumi' } },
       sessions: {
         pin(id, pinned) {
           calls.push({ kind: 'pin', id, pinned })
@@ -73,12 +114,12 @@ const sdk = synthetic(
       return { data: rows, error: null, isFetching: false, isLoading: false }
     })
     module.setExport('useQueryClient', () => ({ invalidateQueries() {} }))
-    module.setExport('useValue', atom => (atom && typeof atom.get === 'function' ? atom.get() : true))
   }
 )
 
-const react = synthetic('react', ['useCallback', 'useMemo', 'useState'], module => {
+const react = synthetic('react', ['useCallback', 'useEffect', 'useMemo', 'useState'], module => {
   module.setExport('useCallback', fn => fn)
+  module.setExport('useEffect', () => {})
   module.setExport('useMemo', fn => fn())
   module.setExport('useState', initial => [initial, () => {}])
 })
@@ -130,7 +171,6 @@ assert.equal(pane.data.placement, 'left')
 assert.equal(pane.title, 'Alla')
 assert.ok(pane.data.width)
 
-// Panelen ska rendera båda sektionerna med agent, plattform och ålder.
 // Rendera hela trädet: Pane returnerar element för SessionRow, och noteringen
 // skapas inuti den komponenten.
 function renderText(node, out = []) {
@@ -154,6 +194,23 @@ function renderText(node, out = []) {
   return out
 }
 
+/** Samla renderelement (efter att funktionskomponenter körts) som matchar. */
+function collect(node, predicate, out = []) {
+  if (node === null || node === undefined || node === false || node === true) return out
+  if (Array.isArray(node)) {
+    for (const child of node) collect(child, predicate, out)
+
+    return out
+  }
+  if (typeof node === 'object' && node.type) {
+    if (predicate(node)) out.push(node)
+    if (typeof node.type === 'function') collect(node.type({ ...node.props }), predicate, out)
+    else collect(node.props?.children, predicate, out)
+  }
+
+  return out
+}
+
 const tree = pane.render()
 const text = renderText(tree).join(' | ')
 assert.ok(text.includes('Pinnade'), 'pinnad sektion')
@@ -166,8 +223,68 @@ assert.ok(text.includes('Igor'), 'agentnamn för opinnad rad')
 assert.ok(text.includes('1h'), 'ålder i noteringen')
 assert.ok(text.includes('2m'), 'ålder i noteringen för färsk rad')
 
+// Tidsangivelsen finns EN gång per rad — den högra kolumnen är borta.
+const flat = renderText(tree).join(' | ')
+const ageHits = flat.split('2m').length - 1
+assert.equal(ageHits, 1, 'åldern renderas bara under titeln')
+const pinnedAgeHits = flat.split('1h').length - 1
+assert.equal(pinnedAgeHits, 1, 'pinnad rad visar åldern en gång')
+
+// Native statusprick per rad, keyad på radens stored-id.
+const dotIds = new Set(calls.filter(call => call.kind === 'status-dot').map(call => call.storedSessionId))
+assert.equal(dotIds.size, 2, 'en statusprick per rad')
+assert.ok(dotIds.has('recent-1'))
+
+// Plattformsikonen har en egen färg per plattform.
+const colored = collect(tree, node => typeof node.props?.style?.color === 'string').map(
+  node => node.props.style.color
+)
+assert.ok(colored.length >= 2, 'plattformsikonerna färgas')
+assert.equal(new Set(colored).size, colored.length, 'distinkta färger per plattform')
+for (const color of colored) assert.match(color, /^#[0-9a-f]{6}$/i)
+
+// Radmenyn: pinna, flytta till projekt, arkivera.
+assert.ok(text.includes('Arkivera'), 'arkivera i radmenyn')
+assert.ok(text.includes('Flytta till projekt'), 'projektval i radmenyn')
+assert.ok(text.includes('Avpinna'), 'avpinna för pinnad rad')
+assert.ok(text.includes('Pinna'), 'pinna för opinnad rad')
+
 // Panelen hämtar allt från pluginets egen backend, aldrig sidomenyns store.
 assert.ok(calls.some(call => call.kind === 'rest' && call.path.startsWith('/sessions?limit=')))
+
+// Menyhandlingarna går genom gateway-RPC, inte genom egna kopior av appens
+// stores. SessionMenu-elementet bär Pane:ens riktiga handlers.
+const rowMenu = collect(
+  tree,
+  node => node.props?.onMove && node.props?.onArchive && node.props?.row?.id === 'recent-1'
+)[0]
+assert.ok(rowMenu, 'radmenyn är kopplad till panelens handlers')
+
+const recent = rowMenu.props.row
+calls.length = 0
+rowMenu.props.onArchive(recent)
+await new Promise(resolve => setTimeout(resolve, 0))
+assert.ok(
+  calls.some(call => call.kind === 'pin' && call.id === 'recent-1' && call.pinned === false),
+  'arkivering släpper pinnningen'
+)
+const archiveCall = calls.find(call => call.kind === 'request' && call.method === 'session.archive')
+assert.ok(archiveCall, 'arkivering går via session.archive')
+assert.equal(archiveCall.params.session_id, 'recent-1')
+assert.equal(archiveCall.params.archived, true)
+assert.equal(archiveCall.params.profile, 'igor', 'främmande profil skickas med')
+
+calls.length = 0
+rowMenu.props.onMove(recent, { cwd: '/tmp/projekt-x', id: 'p1', label: 'Projekt X' })
+await new Promise(resolve => setTimeout(resolve, 0))
+const moveCall = calls.find(call => call.kind === 'request' && call.method === 'session.workspace.move')
+assert.ok(moveCall, 'projektflytt går via session.workspace.move')
+assert.equal(moveCall.params.session_key, 'recent-1')
+assert.equal(moveCall.params.cwd, '/tmp/projekt-x')
+assert.equal(moveCall.params.profile, 'igor')
+
+// Projektlistan hämtas profilscopat via RPC när undermenyn öppnas.
+assert.match(source, /host\s*\.\s*request\('projects\.list'|host\.request\('projects\.list'/)
 
 // Inga mallrester kvar efter scaffoldingen.
 assert.doesNotMatch(source, /\{\{[A-Z_]+\}\}/)

@@ -27,10 +27,15 @@ för sig.
 
 - Pinnade sessioner först (även pinnade som ligger utanför sidomenyns fönster).
 - Därefter alla andra, nyaste aktivitet överst.
-- Raden visar titel och noteringen `Agent · Plattform · Ålder` (`Lumi ·
-  Discord · 2h`). Handoff-sessioner visar ursprungsplattformen.
+- Raden inleds med appens egen statusprick (`SessionStatusDot`) och en
+  plattformsikon med egen färg per plattformsfamilj.
+- Under titeln står noteringen `Agent · Plattform · Ålder` (`Lumi · Discord ·
+  2h`). Det är radens enda tidsangivelse. Handoff-sessioner visar
+  ursprungsplattformen.
 - Klick öppnar sessionen och soft-swappar till dess profil vid behov.
 - Hovring visar en pin-knapp; pinnade rader visar den alltid.
+- Högerklick (eller menytangenten) ger radmenyn: pinna/avpinna, flytta till
+  projekt och arkivera. Samma skrivvägar som appens egna radmeny använder.
 - Panelen pollar bara medan fliken är synlig (20 s), och hämtar om direkt när
   den blir synlig igen.
 - Cron-körningar är undantagna som standard (`include_cron=0`) eftersom de har

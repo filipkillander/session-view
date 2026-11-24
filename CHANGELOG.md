@@ -4,6 +4,12 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.4.1 - 2026-11-24
+
+- Panelen visar sig själv en gång per version. En sparad döljning från en
+  tidigare installation kan därför inte lämna fliken borta efter en uppdatering,
+  och en döljning användaren gör efteråt respekteras tills nästa version.
+
 ## 0.4.0 - 2026-11-24
 
 - Pluginen heter nu **SessionView** (synligt namn, flik och panelrubrik);

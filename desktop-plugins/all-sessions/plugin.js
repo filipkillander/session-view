@@ -44,6 +44,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'all-sessions'
+
+/** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
+const VERSION = '0.4.1'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -834,6 +837,31 @@ function revealPane() {
   }
 }
 
+/**
+ * Engångsheal per pluginversion: första gången en ny version laddas visar
+ * panelen sig själv. En sparad hideOnly-döljning från en tidigare installation
+ * kan därför inte lämna fliken borta efter en uppdatering, samtidigt som en
+ * döljning användaren gör efteråt respekteras tills nästa version.
+ */
+const REVEAL_ONCE_KEY = 'hermes.desktop.all-sessions.revealOnce.v1'
+
+function revealOnceForVersion() {
+  try {
+    if (window.localStorage.getItem(REVEAL_ONCE_KEY) === VERSION) {
+      return
+    }
+
+    window.localStorage.setItem(REVEAL_ONCE_KEY, VERSION)
+  } catch {
+    // Lagringen kan vara otillgänglig; då hoppar vi över healen i stället för
+    // att visa fliken vid varje start.
+    return
+  }
+
+  // Panelen måste finnas i trädet innan den kan visas.
+  setTimeout(revealPane, 400)
+}
+
 export default {
   id: 'all-sessions',
   name: 'SessionView',
@@ -843,6 +871,9 @@ export default {
 
     // Panelens egna strängar; appens aktiva språk väljer bundle.
     ctx.i18n?.register(MESSAGES)
+
+    revealOnceForVersion()
+
 
     const label = () => (_ctx?.i18n?.t ? _ctx.i18n.t('tab') : 'All')
     const longTitle = () => (_ctx?.i18n?.t ? _ctx.i18n.t('title') : 'All sessions')

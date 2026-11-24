@@ -86,6 +86,8 @@ const sdk = synthetic(
     'ContextMenuSubContent',
     'ContextMenuSubTrigger',
     'ContextMenuTrigger',
+    'KEYBINDS_AREA',
+    'PALETTE_AREA',
     'PANES_AREA',
     'SIDEBAR_TRUNCATED_LEADING',
     'SessionStatusDot',
@@ -97,6 +99,8 @@ const sdk = synthetic(
   module => {
     module.setExport('Codicon', function Codicon() {})
     module.setExport('PANES_AREA', 'panes')
+    module.setExport('KEYBINDS_AREA', 'keybinds')
+    module.setExport('PALETTE_AREA', 'palette')
     module.setExport('SIDEBAR_TRUNCATED_LEADING', 'leading-[1.35]')
     module.setExport('usePluginI18n', () => translate)
     module.setExport('SessionStatusDot', function SessionStatusDot(props) {
@@ -119,6 +123,9 @@ const sdk = synthetic(
       },
       openSession(id, options) {
         calls.push({ kind: 'open', id, options })
+      },
+      revealPane(id) {
+        calls.push({ kind: 'reveal-pane', id })
       },
       request(method, params) {
         calls.push({ kind: 'request', method, params })
@@ -168,7 +175,7 @@ await pluginModule.evaluate()
 
 const plugin = pluginModule.namespace.default
 assert.equal(plugin.id, 'all-sessions')
-assert.equal(plugin.name, 'Alla sessioner')
+assert.equal(plugin.name, 'SessionView')
 assert.equal(plugin.defaultEnabled, true)
 
 plugin.register({
@@ -198,13 +205,17 @@ plugin.register({
   }
 })
 
-assert.equal(contributions.length, 1)
+// Panel + tangentbord + kommandopalett.
+assert.equal(contributions.length, 3)
 
-const pane = contributions[0]
+const pane = contributions.find(c => c.area === 'panes')
+const keybind = contributions.find(c => c.area === 'keybinds')
+const palette = contributions.find(c => c.area === 'palette')
+assert.ok(pane && keybind && palette, 'panes + keybinds + palette registrerade')
 assert.equal(pane.id, 'list')
 assert.equal(pane.area, 'panes')
 assert.equal(pane.data.placement, 'left')
-assert.equal(pane.title, 'Alla sessioner')
+assert.equal(pane.title, 'SessionView')
 assert.ok(pane.data.width)
 
 // Fliken är stängfri men alltid återöppningsbar (hideOnly + zonens meny/⌘K).
@@ -213,8 +224,8 @@ assert.equal(pane.data.collapsible, true, 'följer sidomenyns kollaps')
 
 // Båda språken är registrerade och skiljer sig åt.
 assert.ok(bundles.sv && bundles.en, 'sv + en registrerade')
-assert.equal(bundles.sv.tab, 'Alla')
-assert.equal(bundles.en.tab, 'All')
+assert.equal(bundles.sv.tab, 'SessionView')
+assert.equal(bundles.en.tab, 'SessionView')
 assert.equal(bundles.sv.archive, 'Arkivera')
 assert.equal(bundles.en.archive, 'Archive')
 assert.equal(bundles.en.tool, undefined)
@@ -301,7 +312,7 @@ assert.ok(text.includes('Pinna'), 'pinna för opinnad rad')
 
 // Flikens etikett: språkstyrd och med panelens märke.
 const tabNode = pane.data.tabTitle()
-assert.equal(renderText(tabNode).join(''), 'Alla')
+assert.equal(renderText(tabNode).join(''), 'SessionView')
 assert.ok(
   collect(tabNode, node => node.type === 'svg').length === 1,
   'fliken bär panelens märke'
@@ -310,13 +321,13 @@ assert.ok(
 // Engelska: samma panel, engelska strängar (appens språk styr).
 locale = 'en'
 const english = renderText(pane.render()).join(' | ')
-assert.ok(english.includes('All sessions'), 'engelsk panelrubrik')
+assert.ok(english.includes('SessionView'), 'engelsk panelrubrik')
 assert.ok(english.includes('Pinned'), 'engelsk sektion')
 assert.ok(english.includes('Recent'), 'engelsk sektion')
 assert.ok(english.includes('Archive'), 'engelsk meny')
 assert.ok(english.includes('Move to project'), 'engelsk meny')
 assert.ok(english.includes('Unpin'), 'engelsk pin-etikett')
-assert.equal(renderText(pane.data.tabTitle()).join(''), 'All')
+assert.equal(renderText(pane.data.tabTitle()).join(''), 'SessionView')
 locale = 'sv'
 
 // Panelen hämtar allt från pluginets egen backend, aldrig sidomenyns store.
@@ -355,6 +366,39 @@ assert.equal(moveCall.params.profile, 'igor')
 
 // Projektlistan hämtas profilscopat via RPC när undermenyn öppnas.
 assert.match(source, /host\s*\.\s*request\('projects\.list'|host\.request\('projects\.list'/)
+
+// ── SessionView-kommandot ───────────────────────────────────────────────────
+// Fliken är hideOnly och kan döljas per maskin. Både tangentbordet och
+// kommandopaletten måste därför gå genom host.revealPane med panelens
+// scoped-id, annars kan panelen aldrig tas tillbaka på den maskinen.
+assert.equal(keybind.id, 'open')
+assert.equal(keybind.data.id, 'sessionview.open')
+assert.equal(keybind.data.label, 'SessionView')
+assert.equal(keybind.data.category, 'view')
+assert.equal(keybind.data.defaults.join(','), 'mod+shift+e', 'standardkommando')
+assert.equal(typeof keybind.data.run, 'function')
+
+calls.length = 0
+keybind.data.run()
+assert.ok(
+  calls.some(call => call.kind === 'reveal-pane' && call.id === 'all-sessions:list'),
+  'tangentbordet visar panelen via scoped pane-id'
+)
+
+assert.equal(palette.id, 'open-command')
+assert.equal(palette.data.label, 'SessionView')
+assert.equal(palette.data.action, 'sessionview.open', '⌘K-raden visar live-kombon')
+assert.ok(palette.data.keywords.includes('sessioner'))
+
+calls.length = 0
+palette.data.run()
+assert.ok(
+  calls.some(call => call.kind === 'reveal-pane' && call.id === 'all-sessions:list'),
+  'kommandopaletten visar samma panel'
+)
+
+// Panelen kan aldrig bli permanent osynlig: reveal är feature-detectad.
+assert.match(source, /typeof host\?\.revealPane === 'function'/)
 
 // Inga mallrester kvar efter scaffoldingen.
 assert.doesNotMatch(source, /\{\{[A-Z_]+\}\}/)

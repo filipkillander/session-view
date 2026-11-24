@@ -30,6 +30,8 @@ import {
   ContextMenuSubContent,
   ContextMenuSubTrigger,
   ContextMenuTrigger,
+  KEYBINDS_AREA,
+  PALETTE_AREA,
   PANES_AREA,
   SIDEBAR_TRUNCATED_LEADING,
   SessionStatusDot,
@@ -42,6 +44,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'all-sessions'
+/** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
+const PANE_ID = `${ID}:list`
+const OPEN_ACTION = 'sessionview.open'
 const QUERY_KEY = [ID, 'rows']
 
 /** Hur många rader panelen hämtar. Backendens tak är 500. */
@@ -158,8 +163,8 @@ const MESSAGES = {
     recents: 'Recent',
     refresh: 'Refresh',
     refreshLabel: 'Refresh the list',
-    tab: 'All',
-    title: 'All sessions',
+    tab: 'SessionView',
+    title: 'SessionView',
     unpin: 'Unpin',
     unpinAction: title => `Unpin ${title}`,
     unpinFailed: 'Could not unpin the session',
@@ -207,8 +212,8 @@ const MESSAGES = {
     recents: 'Senaste',
     refresh: 'Uppdatera',
     refreshLabel: 'Uppdatera listan',
-    tab: 'Alla',
-    title: 'Alla sessioner',
+    tab: 'SessionView',
+    title: 'SessionView',
     unpin: 'Avpinna',
     unpinAction: title => `Avpinna ${title}`,
     unpinFailed: 'Kunde inte avpinna sessionen',
@@ -817,9 +822,21 @@ function Pane() {
   })
 }
 
+/**
+ * Visa panelen på ett uttryckligt användarkommando. `revealPane` rensar både en
+ * sparad stängning och en sparad hideOnly-döljning, fäller upp zonen och
+ * adopterar panelen igen — samma dörr appens egna flikkommandon använder.
+ * Panelen kan därför aldrig bli permanent osynlig på en maskin.
+ */
+function revealPane() {
+  if (typeof host?.revealPane === 'function') {
+    host.revealPane(PANE_ID)
+  }
+}
+
 export default {
   id: 'all-sessions',
-  name: 'Alla sessioner',
+  name: 'SessionView',
   defaultEnabled: true,
   register(ctx) {
     _ctx = ctx
@@ -849,6 +866,33 @@ export default {
         tabTitleText: label
       },
       render: () => jsx(Pane, {})
+    })
+
+    // Tangentbord och kommandopalett: samma dörr som zonmenyns visa/dölj.
+    // Fliken är hideOnly och kan döljas på en maskin; kommandot tar alltid
+    // tillbaka den. `action` ger ⌘K-raden appens live-kombo som ledtråd.
+    ctx.register({
+      id: 'open',
+      area: KEYBINDS_AREA,
+      data: {
+        id: OPEN_ACTION,
+        category: 'view',
+        label: 'SessionView',
+        defaults: ['mod+shift+e'],
+        run: revealPane
+      }
+    })
+
+    ctx.register({
+      id: 'open-command',
+      area: PALETTE_AREA,
+      data: {
+        id: 'sessionview.open-command',
+        label: 'SessionView',
+        action: OPEN_ACTION,
+        keywords: ['session', 'sessions', 'sessioner', 'panel', 'lista', 'list'],
+        run: revealPane
+      }
     })
 
     ctx.onDispose(() => {

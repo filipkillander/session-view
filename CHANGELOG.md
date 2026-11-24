@@ -4,6 +4,19 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.4.0 - 2026-11-24
+
+- Pluginen heter nu **SessionView** (synligt namn, flik och panelrubrik);
+  plugin-id, repo och backend-prefix är oförändrade så installerade kopior och
+  sparade layout-träd fortsätter att peka rätt.
+- Panelen kan öppnas med tangentbord: ⌘⇧E visar fliken, fäller upp zonen och
+  adopterar panelen igen. Kommandot går genom `host.revealPane` med panelens
+  scoped-id, vilket också rensar en sparad stängning eller hideOnly-döljning —
+  en maskin där fliken dolts kan alltså alltid ta tillbaka den.
+- Samma kommando ligger i kommandopaletten (⌘K → SessionView) med live-kombon
+  som ledtråd, så fliken går att hitta även utan att kunna kommandot.
+- Kombon är ombindbar i Inställningar → Tangentbord.
+
 ## 0.3.0 - 2026-11-23
 
 - Panelen är tvåspråkig: svenska och engelska registreras som `ctx.i18n`-bundles

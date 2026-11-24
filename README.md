@@ -2,7 +2,7 @@
   <img src="assets/icon.svg" alt="" width="104" height="104">
 </p>
 
-<h1 align="center">Alla sessioner · All sessions</h1>
+<h1 align="center">SessionView</h1>
 
 <p align="center">
   One flat session list in the Hermes Desktop sidebar: every agent, every
@@ -19,6 +19,16 @@ The UI follows the app's language (Swedish and English ship in the plugin).
 sessioner överst, sedan alla andra sorterade på senaste aktivitet, med
 agent + plattform + ålder under titeln. Panelen skriver bara genom appens egna
 dörrar (pin-store, `session.archive`, `session.workspace.move`).
+
+## Öppna panelen
+
+- **⌘⇧E** visar SessionView (ombindbar i Inställningar → Tangentbord).
+- **⌘K → SessionView** gör samma sak och visar kombon.
+- Zonens meny visar/döljer fliken; kommandot tar alltid tillbaka den.
+
+Fliken är `hideOnly` och dess synlighet sparas per maskin. Kommandot går genom
+`host.revealPane` med panelens scoped-id (`all-sessions:list`), som rensar både
+en sparad stängning och en sparad döljning innan panelen adopteras igen.
 
 ## Architecture
 

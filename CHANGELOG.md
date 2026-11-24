@@ -4,6 +4,13 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.4.2 - 2026-11-24
+
+- Uppstartshealen försöker tre gånger (400 ms, 1,5 s, 4 s) i stället för en:
+  vid uppstart registreras panelen innan layouten adopterat den, så ett enda
+  tidigt försök kunde bränna versionflaggan och lämna fliken borta hela
+  sessionen. Flaggningsnyckeln är bumpad till v2 så healen körs en gång nu.
+
 ## 0.4.1 - 2026-11-24
 
 - Panelen visar sig själv en gång per version. En sparad döljning från en

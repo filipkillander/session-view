@@ -4,9 +4,30 @@ import vm from 'node:vm'
 
 const pluginUrl = new URL('../desktop-plugins/all-sessions/plugin.js', import.meta.url)
 const source = fs.readFileSync(pluginUrl, 'utf8')
-const context = vm.createContext({ console, Date })
 const contributions = []
 const calls = []
+
+// Uppstartshealen läser `window.localStorage` och schemalägger sina försök med
+// `setTimeout`. Testet äger båda: lagringen är en Map och timers samlas i en
+// kö som testet kör självt, så inga riktiga 400/1500/4000 ms förflyter.
+const store = new Map()
+const timers = []
+const window = {
+  localStorage: {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => void store.set(key, String(value))
+  }
+}
+const context = vm.createContext({
+  console,
+  Date,
+  window,
+  setTimeout: (fn, delay) => {
+    timers.push({ delay, fn })
+
+    return timers.length
+  }
+})
 
 function synthetic(identifier, names, initialize) {
   return new vm.SyntheticModule(names, function () { initialize(this) }, { context, identifier })
@@ -204,6 +225,35 @@ plugin.register({
     return Promise.resolve(rows)
   }
 })
+
+// Uppstartsheal: en ny version schemalägger tre försök på olika tider, så ett
+// tidigt reveal mot ett ännu tomt träd inte kan lämna fliken borta hela
+// sessionen (det var precis vad ett enda försök kunde göra).
+assert.deepEqual(timers.map(timer => timer.delay), [400, 1500, 4000], 'tre reveal-försök')
+
+for (const timer of timers) timer.fn()
+
+assert.equal(
+  calls.filter(call => call.kind === 'reveal-pane' && call.id === 'all-sessions:list').length,
+  3,
+  'varje försök visar panelen'
+)
+
+// Samma version en gång till (plugin-omladdning) ska inte tvinga fram fliken:
+// en döljning användaren gjort efter uppdateringen respekteras.
+timers.length = 0
+plugin.register({
+  i18n: { register: () => () => {}, t: translate },
+  onDispose() {},
+  register: () => () => {},
+  registerMany() {},
+  rest(path) {
+    calls.push({ kind: 'rest', path })
+
+    return Promise.resolve(rows)
+  }
+})
+assert.equal(timers.length, 0, 'versionen är redan healad')
 
 // Panel + tangentbord + kommandopalett.
 assert.equal(contributions.length, 3)

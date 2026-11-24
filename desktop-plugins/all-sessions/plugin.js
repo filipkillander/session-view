@@ -843,7 +843,13 @@ function revealPane() {
  * kan därför inte lämna fliken borta efter en uppdatering, samtidigt som en
  * döljning användaren gör efteråt respekteras tills nästa version.
  */
-const REVEAL_ONCE_KEY = 'hermes.desktop.all-sessions.revealOnce.v1'
+const REVEAL_ONCE_KEY = 'hermes.desktop.all-sessions.revealOnce.v2'
+
+/** Försök på olika tider i stället för ett enda: vid uppstart registreras
+ *  panelen innan layouten hunnit adoptera den, så ett tidigt `revealPane` kan
+ *  träffa ett tomt träd. Ett enda försök kunde då bränna versionflaggan och
+ *  lämna fliken borta hela sessionen. */
+const REVEAL_ATTEMPTS_MS = [400, 1_500, 4_000]
 
 function revealOnceForVersion() {
   try {
@@ -858,8 +864,7 @@ function revealOnceForVersion() {
     return
   }
 
-  // Panelen måste finnas i trädet innan den kan visas.
-  setTimeout(revealPane, 400)
+  for (const delay of REVEAL_ATTEMPTS_MS) setTimeout(revealPane, delay)
 }
 
 export default {

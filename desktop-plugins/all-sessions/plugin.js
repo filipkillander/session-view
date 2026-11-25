@@ -137,6 +137,8 @@ const MESSAGES = {
     moveToProject: 'Move to project',
     moved: label => `Moved to ${label}`,
     now: 'now',
+    openTab: 'Open in new tab',
+    openWindow: 'Open in its own window',
     pin: 'Pin',
     pinAction: title => `Pin ${title}`,
     pinned: 'Pinned',
@@ -171,7 +173,8 @@ const MESSAGES = {
     unpin: 'Unpin',
     unpinAction: title => `Unpin ${title}`,
     unpinFailed: 'Could not unpin the session',
-    untitled: 'Untitled session'
+    untitled: 'Untitled session',
+    working: 'Working'
   },
   sv: {
     archive: 'Arkivera',
@@ -186,6 +189,8 @@ const MESSAGES = {
     moveToProject: 'Flytta till projekt',
     moved: label => `Flyttad till ${label}`,
     now: 'nu',
+    openTab: 'Öppna i ny flik',
+    openWindow: 'Öppna i eget fönster',
     pin: 'Pinna',
     pinAction: title => `Pinna ${title}`,
     pinned: 'Pinnade',
@@ -220,7 +225,8 @@ const MESSAGES = {
     unpin: 'Avpinna',
     unpinAction: title => `Avpinna ${title}`,
     unpinFailed: 'Kunde inte avpinna sessionen',
-    untitled: 'Namnlös session'
+    untitled: 'Namnlös session',
+    working: 'Arbetar'
   }
 }
 
@@ -295,11 +301,13 @@ function durableId(row) {
 
 /** "Lumi · Discord · 2h" — agenten, plattformen och senaste aktivitet. */
 function noteFor(row, t) {
-  return [
+  const bits = [
     profileLabel(row?.profile),
     platformLabel(platformOf(row), t),
     formatAge(row?.last_active, t('now'))
-  ].join(' · ')
+  ]
+  if (row?.is_active) bits.push(t('working'))
+  return bits.join(' · ')
 }
 
 /**
@@ -450,12 +458,33 @@ function MoveToProjectItems({ onMove, row, t }) {
   })
 }
 
-function SessionMenu({ onArchive, onMove, onTogglePin, row, t }) {
+function SessionMenu({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
   const pinned = Boolean(row.pinned)
 
   return jsxs(ContextMenuContent, {
-    className: 'w-44',
+    className: 'w-52',
     children: [
+      jsx(ContextMenuItem, {
+        onSelect: () => onOpen(row, 'tab'),
+        children: jsxs('span', {
+          className: 'flex items-center gap-2',
+          children: [
+            jsx(Codicon, { name: 'link-external', size: '0.8125rem' }),
+            jsx('span', { children: t('openTab') })
+          ]
+        })
+      }),
+      jsx(ContextMenuItem, {
+        onSelect: () => onOpen(row, 'window'),
+        children: jsxs('span', {
+          className: 'flex items-center gap-2',
+          children: [
+            jsx(Codicon, { name: 'open-preview', size: '0.8125rem' }),
+            jsx('span', { children: t('openWindow') })
+          ]
+        })
+      }),
+      jsx(ContextMenuSeparator, {}),
       jsx(ContextMenuItem, {
         onSelect: () => onTogglePin(row),
         children: jsxs('span', {
@@ -519,7 +548,8 @@ function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
               className:
                 'flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-[6px] py-1 pl-2 pr-6 text-left hover:bg-(--ui-control-hover-background)',
               title: `${title}\n${note}`,
-              onClick: () => onOpen(row),
+              onClick: event =>
+                onOpen(row, event.metaKey || event.ctrlKey ? 'tab' : 'in-place'),
               children: [
                 jsxs('span', {
                   className: 'flex shrink-0 items-center gap-1',
@@ -531,9 +561,9 @@ function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
                     }),
                     jsx('span', {
                       'aria-hidden': 'true',
-                      className: 'grid size-3.5 place-items-center',
+                      className: 'grid size-4 place-items-center',
                       style: color ? { color } : undefined,
-                      children: jsx(Codicon, { name: icon, size: '0.8125rem' })
+                      children: jsx(Codicon, { name: icon, size: '0.9375rem' })
                     })
                   ]
                 }),
@@ -569,7 +599,7 @@ function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
           ]
         })
       }),
-      jsx(SessionMenu, { onArchive, onMove, onTogglePin, row, t })
+      jsx(SessionMenu, { onArchive, onMove, onOpen, onTogglePin, row, t })
     ]
   })
 }
@@ -619,10 +649,13 @@ function Pane() {
     return { pinned: all.filter(row => row.pinned), recents: all.filter(row => !row.pinned) }
   }, [data, hidden, pendingPin])
 
-  const open = useCallback(row => {
+  const open = useCallback((row, intent = 'in-place') => {
     if (!row?.id) return
 
-    host.openSession(row.id, row.profile ? { profile: row.profile } : {})
+    host.openSession(row.id, {
+      ...(row.profile ? { profile: row.profile } : {}),
+      intent,
+    })
   }, [])
 
   const refresh = useCallback(() => {

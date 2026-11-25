@@ -55,12 +55,14 @@ för sig.
 - Raden inleds med appens egen statusprick (`SessionStatusDot`): arbetar,
   tystnad, väntar på dig, klar-osedd eller inaktiv — samma prick som sidomenyns
   sessioner.
-- Plattformsikonen har en egen färg per plattformsfamilj (Discord, Telegram,
+- Plattformsikonen är cirka 15 % större och har en egen färg per plattformsfamilj (Discord, Telegram,
   Mail, Cron, Terminal, Desktop, Web, …).
 - Under titeln står noteringen `Agent · Plattform · Ålder` (`Lumi · Discord ·
-  2h`). Det är radens enda tidsangivelse. Handoff-sessioner visar
-  ursprungsplattformen.
+  2h`). En aktiv session får `· Arbetar` sist. Det är radens enda tidsangivelse.
+  Handoff-sessioner visar ursprungsplattformen.
 - Klick öppnar sessionen och soft-swappar till dess profil vid behov.
+  Cmd/Ctrl-klick öppnar i en ny flik. Radmenyn har **Öppna i ny flik** och
+  **Öppna i eget fönster**.
 - Hovring visar en pin-knapp; pinnade rader visar den alltid.
 - Högerklick (eller menytangenten) ger radmenyn: pinna/avpinna, flytta till
   projekt (profilens projekt via `projects.list`) och arkivera. Arkiverad rad

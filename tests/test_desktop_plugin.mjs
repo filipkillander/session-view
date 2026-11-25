@@ -333,6 +333,7 @@ assert.ok(text.includes('Discord'), 'ursprungsplattform i noteringen')
 assert.ok(text.includes('Igor'), 'agentnamn för opinnad rad')
 assert.ok(text.includes('1h'), 'ålder i noteringen')
 assert.ok(text.includes('2m'), 'ålder i noteringen för färsk rad')
+assert.ok(text.includes('Arbetar'), 'aktiv session visar arbetar')
 
 // Tidsangivelsen finns EN gång per rad — den högra kolumnen är borta.
 const flat = renderText(tree).join(' | ')
@@ -359,6 +360,26 @@ assert.ok(text.includes('Arkivera'), 'arkivera i radmenyn')
 assert.ok(text.includes('Flytta till projekt'), 'projektval i radmenyn')
 assert.ok(text.includes('Avpinna'), 'avpinna för pinnad rad')
 assert.ok(text.includes('Pinna'), 'pinna för opinnad rad')
+assert.ok(text.includes('Öppna i ny flik'), 'öppna i flik i radmenyn')
+assert.ok(text.includes('Öppna i eget fönster'), 'öppna i eget fönster i radmenyn')
+assert.match(source, /size-4/, 'plattformsikonen är större')
+assert.match(source, /0\.9375rem/, 'plattformsikonens glyph är större')
+
+// Cmd/Ctrl-klick öppnar i en ny flik; vanligt klick behåller in-place.
+const rowButton = collect(
+  tree,
+  node => node.type === 'button' && node.props?.['data-session-id'] === 'recent-1'
+)[0]
+assert.ok(rowButton, 'radknappen finns')
+calls.length = 0
+rowButton.props.onClick({ metaKey: true, ctrlKey: false })
+const opened = calls.find(call => call.kind === 'open')
+assert.equal(opened?.options.profile, 'igor')
+assert.equal(opened?.options.intent, 'tab')
+calls.length = 0
+rowButton.props.onClick({ metaKey: false, ctrlKey: false })
+assert.equal(calls.find(call => call.kind === 'open')?.options.intent, 'in-place')
+
 
 // Flikens etikett: språkstyrd och med panelens märke.
 const tabNode = pane.data.tabTitle()
@@ -392,6 +413,9 @@ const rowMenu = collect(
 assert.ok(rowMenu, 'radmenyn är kopplad till panelens handlers')
 
 const recent = rowMenu.props.row
+calls.length = 0
+rowMenu.props.onOpen(recent, 'window')
+assert.equal(calls.find(call => call.kind === 'open')?.options.intent, 'window')
 calls.length = 0
 rowMenu.props.onArchive(recent)
 await new Promise(resolve => setTimeout(resolve, 0))

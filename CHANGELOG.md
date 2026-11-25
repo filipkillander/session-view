@@ -4,6 +4,14 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.4.3 - 2026-11-25
+
+- Cmd/Ctrl-click a session row opens it in a new tab. The row menu now has
+  "Öppna i ny flik" and "Öppna i eget fönster" before pin, move and archive.
+- Platform icons are about 15% larger.
+- An active session appends "Arbetar" to the under-title note; the native
+  SessionStatusDot remains the primary status.
+
 ## 0.4.2 - 2026-11-24
 
 - Uppstartshealen försöker tre gånger (400 ms, 1,5 s, 4 s) i stället för en:

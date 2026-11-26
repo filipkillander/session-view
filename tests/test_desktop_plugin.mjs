@@ -365,6 +365,34 @@ assert.ok(text.includes('Öppna i eget fönster'), 'öppna i eget fönster i rad
 assert.match(source, /size-4/, 'plattformsikonen är större')
 assert.match(source, /0\.9375rem/, 'plattformsikonens glyph är större')
 
+// Pinnade rader bär ingen pin-knapp på högersidan: sektionen säger redan att de
+// är pinnade, och knappen tog plats från långa titlar. Avpinna finns i radmenyn,
+// så den opinnade radens hover-knapp är den enda kvarvarande pin-knappen.
+const pinToggles = collect(
+  tree,
+  node => node.type === 'button' && /pinna/i.test(String(node.props?.['aria-label'] || ''))
+)
+assert.equal(pinToggles.length, 1, 'bara den opinnade raden har en pin-knapp')
+assert.match(String(pinToggles[0].props['aria-label']), /^Pinna\s/, 'hover-knappen pinnar')
+
+const pinnedRowButton = collect(
+  tree,
+  node => node.type === 'button' && node.props?.['data-session-id'] === 'pinned-1'
+)[0]
+assert.ok(pinnedRowButton, 'den pinnade radknappen finns')
+assert.ok(
+  !String(pinnedRowButton.props.className).includes('pr-6'),
+  'pinnad rad reserverar ingen ikonkolumn till höger'
+)
+
+// Pinnade rader behåller plattformsikon och färg: desktop-raden är gråblå,
+// handoff-raden använder ursprungsplattformens färg.
+assert.deepEqual(
+  [...colored].sort(),
+  ['#8b93ff', '#94a3b8'],
+  'en färgad plattformsikon per rad, inklusive den pinnade'
+)
+
 // Cmd/Ctrl-klick öppnar i en ny flik; vanligt klick behåller in-place.
 const rowButton = collect(
   tree,

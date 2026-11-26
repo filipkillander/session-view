@@ -545,8 +545,7 @@ function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
             jsxs('button', {
               type: 'button',
               'data-session-id': row.id,
-              className:
-                'flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-[6px] py-1 pl-2 pr-6 text-left hover:bg-(--ui-control-hover-background)',
+              className: `flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-[6px] py-1 pl-2 text-left hover:bg-(--ui-control-hover-background) ${pinned ? 'pr-2' : 'pr-6'}`,
               title: `${title}\n${note}`,
               onClick: event =>
                 onOpen(row, event.metaKey || event.ctrlKey ? 'tab' : 'in-place'),
@@ -582,20 +581,24 @@ function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
                 })
               ]
             }),
-            jsx('button', {
-              type: 'button',
-              'aria-label': pinned ? t('unpinAction', title) : t('pinAction', title),
-              title: pinned ? t('unpin') : t('pin'),
-              className: pinned
-                ? 'absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-[4px] text-(--ui-accent) hover:bg-(--ui-control-hover-background)'
-                : 'absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-[4px] text-(--ui-text-tertiary) opacity-0 hover:bg-(--ui-control-hover-background) group-hover/row:opacity-100',
-              onClick: event => {
-                event.preventDefault()
-                event.stopPropagation()
-                onTogglePin(row)
-              },
-              children: jsx(Codicon, { name: pinned ? 'pinned' : 'pin', size: '0.75rem' })
-            })
+            // Pinnade rader bär ingen pin-knapp: sektionen säger redan att de är
+            // pinnade, och den kolliderade med långa titlar. Avpinna finns kvar
+            // i radmenyn. Opinnade rader behåller hover-knappen för snabb pinning.
+            pinned
+              ? null
+              : jsx('button', {
+                  type: 'button',
+                  'aria-label': t('pinAction', title),
+                  title: t('pin'),
+                  className:
+                    'absolute right-1 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-[4px] text-(--ui-text-tertiary) opacity-0 hover:bg-(--ui-control-hover-background) group-hover/row:opacity-100',
+                  onClick: event => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    onTogglePin(row)
+                  },
+                  children: jsx(Codicon, { name: 'pin', size: '0.75rem' })
+                })
           ]
         })
       }),

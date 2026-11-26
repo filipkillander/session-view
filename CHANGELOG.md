@@ -4,6 +4,15 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.4.4 - 2026-11-26
+
+- Pinnade rader har ingen pin-knapp på högersidan längre: sektionen säger redan
+  att raden är pinnad, och knappen krockade med långa titlar. Titeln får den
+  frigjorda platsen. Avpinna finns kvar i radmenyn (högerklick), och opinnade
+  rader behåller hover-knappen för snabb pinning.
+- Pinnade rader behåller plattformsikon och plattformsfärg; ett test låser nu
+  både den egenskapen och att ingen pin-knapp renderas på en pinnad rad.
+
 ## 0.4.3 - 2026-11-25
 
 - Cmd/Ctrl-click a session row opens it in a new tab. The row menu now has

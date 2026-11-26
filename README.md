@@ -72,6 +72,23 @@ för sig.
 - Cron-körningar är undantagna som standard (`include_cron=0`) eftersom de har
   en egen yta i sidomenyn.
 
+### Filter och sortering
+
+Ett högerklick (eller menytangenten) i panelhuvudet eller på sektionsrubrikerna
+**Pinnade** och **Senaste** öppnar listans vy-meny:
+
+- **Visa endast oläst**: bara sessioner med olästa svar.
+- **Visa endast i dag**: bara sessioner vars senaste aktivitet är dagens datum,
+  lokalt.
+- **Sortera**: Senaste först (standard), Äldsta först eller Olästa först.
+- **Rensa filter**: tillbaka till standardvyn.
+
+Vyn sparas per maskin (`hermes.desktop.all-sessions.view.v1` i localStorage) och
+gäller när panelen öppnas igen. Ett aktivt filter syns som chip i panelhuvudet,
+räknaren visar `visade/total`, och ett klick på chipen rensar vyn. Filtret arbetar
+på de rader som redan hämtats — det ändrar inget i backend, hämtningsfönstret
+eller pollintervallet. Olästa rader har fetare titel även utan filter.
+
 ### Om fliken försvinner
 
 Fliken har ingen stängknapp. Är den dold: öppna kommandopaletten (⌘K) och kör

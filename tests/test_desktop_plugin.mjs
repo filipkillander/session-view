@@ -44,6 +44,7 @@ const rows = {
       source: 'desktop',
       handoff_platform: null,
       pinned: true,
+      unread: false,
       last_active: Date.now() / 1000 - 3600,
       is_active: false
     }
@@ -58,13 +59,27 @@ const rows = {
       source: 'desktop',
       handoff_platform: 'discord',
       pinned: false,
+      unread: true,
       last_active: Date.now() / 1000 - 120,
       is_active: true
+    },
+    {
+      id: 'recent-2',
+      _lineage_root_id: 'root-recent-2',
+      title: 'Mejltråd',
+      preview: 'angående offerten',
+      profile: 'lumi',
+      source: 'email',
+      handoff_platform: null,
+      pinned: false,
+      unread: false,
+      last_active: Date.now() / 1000 - 7200,
+      is_active: false
     }
   ],
-  total: 2,
+  total: 3,
   errors: [],
-  count: 2
+  count: 3
 }
 
 // Radmenyns komponenter är rena stubbar: testet bryr sig om vilka val som
@@ -100,6 +115,7 @@ const sdk = synthetic(
   [
     'Codicon',
     'ContextMenu',
+    'ContextMenuCheckboxItem',
     'ContextMenuContent',
     'ContextMenuItem',
     'ContextMenuSeparator',
@@ -128,6 +144,9 @@ const sdk = synthetic(
       calls.push({ kind: 'status-dot', storedSessionId: props.storedSessionId })
     })
     module.setExport('ContextMenu', passthrough('ContextMenu'))
+    module.setExport('ContextMenuCheckboxItem', function ContextMenuCheckboxItem(props) {
+      return props.children
+    })
     module.setExport('ContextMenuContent', passthrough('ContextMenuContent'))
     module.setExport('ContextMenuItem', passthrough('ContextMenuItem'))
     module.setExport('ContextMenuSeparator', passthrough('ContextMenuSeparator'))
@@ -344,7 +363,7 @@ assert.equal(pinnedAgeHits, 1, 'pinnad rad visar åldern en gång')
 
 // Native statusprick per rad, keyad på radens stored-id.
 const dotIds = new Set(calls.filter(call => call.kind === 'status-dot').map(call => call.storedSessionId))
-assert.equal(dotIds.size, 2, 'en statusprick per rad')
+assert.equal(dotIds.size, 3, 'en statusprick per rad')
 assert.ok(dotIds.has('recent-1'))
 
 // Plattformsikonen har en egen färg per plattform.
@@ -372,7 +391,7 @@ const pinToggles = collect(
   tree,
   node => node.type === 'button' && /pinna/i.test(String(node.props?.['aria-label'] || ''))
 )
-assert.equal(pinToggles.length, 1, 'bara den opinnade raden har en pin-knapp')
+assert.equal(pinToggles.length, 2, 'bara de opinnade raderna har en pin-knapp')
 assert.match(String(pinToggles[0].props['aria-label']), /^Pinna\s/, 'hover-knappen pinnar')
 
 const pinnedRowButton = collect(
@@ -389,7 +408,7 @@ assert.ok(
 // handoff-raden använder ursprungsplattformens färg.
 assert.deepEqual(
   [...colored].sort(),
-  ['#8b93ff', '#94a3b8'],
+  ['#8b93ff', '#94a3b8', '#fbbf24'],
   'en färgad plattformsikon per rad, inklusive den pinnade'
 )
 
@@ -409,6 +428,85 @@ rowButton.props.onClick({ metaKey: false, ctrlKey: false })
 assert.equal(calls.find(call => call.kind === 'open')?.options.intent, 'in-place')
 
 
+// ── Vy: filter och sortering ────────────────────────────────────────────────
+// Samma meny ligger på panelhuvudet och på båda sektionsrubrikerna. Vyn sparas
+// per maskin, så testet skriver och läser samma lagringsnyckel som panelen.
+const VIEW_KEY = 'hermes.desktop.all-sessions.view.v1'
+
+function rowOrder(node) {
+  return collect(node, item => item.type === 'button' && item.props?.['data-session-id']).map(
+    item => item.props['data-session-id']
+  )
+}
+
+assert.deepEqual(
+  rowOrder(tree),
+  ['pinned-1', 'recent-1', 'recent-2'],
+  'nyaste aktivitet först som standard'
+)
+
+assert.ok(text.includes('Visa endast oläst'), 'olästfiltret finns i menyn')
+assert.ok(text.includes('Visa endast i dag'), 'dagsfiltret finns i menyn')
+assert.ok(text.includes('Sortera'), 'sorteringsundermenyn finns')
+assert.ok(
+  text.includes('Senaste först') && text.includes('Äldsta först') && text.includes('Olästa först'),
+  'tre sorteringar'
+)
+assert.ok(text.includes('Rensa filter'), 'rensa-valet finns')
+assert.ok(
+  collect(tree, node => node.props?.title === 'Högerklicka för filter och sortering').length >= 3,
+  'huvudet och båda sektionsrubrikerna öppnar menyn'
+)
+
+const checkboxes = collect(tree, node => typeof node.props?.onCheckedChange === 'function')
+assert.equal(checkboxes.length, 6, 'två filterval i var och en av de tre menyerna')
+assert.equal(checkboxes[0].props.checked, false)
+assert.equal(checkboxes[1].props.checked, false)
+
+// Ett val skriver vyn till lagringen och rör ingen backend.
+calls.length = 0
+checkboxes[0].props.onCheckedChange(true)
+assert.deepEqual(
+  JSON.parse(store.get(VIEW_KEY)),
+  { onlyToday: false, onlyUnread: true, sort: 'recent' },
+  'filtret sparas per maskin'
+)
+assert.equal(calls.length, 0, 'filtret hämtar inget nytt')
+
+// Olästfiltret visar bara den olästa raden; huvudet visar filtrerat/total.
+const unreadTree = pane.render()
+const unreadText = renderText(unreadTree).join(' | ')
+assert.ok(unreadText.includes('Discord-tråd'))
+assert.ok(!unreadText.includes('Pinnad konversation'), 'läst rad filtreras bort')
+assert.ok(!unreadText.includes('Mejltråd'), 'äldre läst rad filtreras bort')
+assert.ok(unreadText.includes('1/3'), 'räknaren visar filtrerat/total')
+assert.ok(unreadText.includes('Olästa'), 'chip visar aktivt filter')
+
+// Sortering: äldsta först vänder ordningen, olästa först lyfter den olästa raden.
+store.set(VIEW_KEY, JSON.stringify({ onlyToday: false, onlyUnread: false, sort: 'oldest' }))
+assert.deepEqual(rowOrder(pane.render()), ['pinned-1', 'recent-2', 'recent-1'], 'äldsta först')
+store.set(VIEW_KEY, JSON.stringify({ onlyToday: false, onlyUnread: false, sort: 'unread' }))
+assert.deepEqual(rowOrder(pane.render()), ['pinned-1', 'recent-1', 'recent-2'], 'olästa först')
+
+// Rensa filter återställer standardvyn.
+store.set(VIEW_KEY, JSON.stringify({ onlyToday: true, onlyUnread: true, sort: 'oldest' }))
+const filteredTree = pane.render()
+const clearItem = collect(
+  filteredTree,
+  node =>
+    node.props?.disabled === false &&
+    typeof node.props?.onSelect === 'function' &&
+    renderText(node).join('').includes('Rensa filter')
+)[0]
+assert.ok(clearItem, 'rensa-valet är aktivt när ett filter gäller')
+clearItem.props.onSelect()
+assert.deepEqual(
+  JSON.parse(store.get(VIEW_KEY)),
+  { onlyToday: false, onlyUnread: false, sort: 'recent' },
+  'rensning återställer standardvyn'
+)
+store.delete(VIEW_KEY)
+
 // Flikens etikett: språkstyrd och med panelens märke.
 const tabNode = pane.data.tabTitle()
 assert.equal(renderText(tabNode).join(''), 'SessionView')
@@ -426,6 +524,10 @@ assert.ok(english.includes('Recent'), 'engelsk sektion')
 assert.ok(english.includes('Archive'), 'engelsk meny')
 assert.ok(english.includes('Move to project'), 'engelsk meny')
 assert.ok(english.includes('Unpin'), 'engelsk pin-etikett')
+assert.ok(english.includes('Unread only'), 'engelsk filteretikett')
+assert.ok(english.includes('Today only'), 'engelsk dagsfilteretikett')
+assert.ok(english.includes('Newest first'), 'engelsk sortering')
+assert.ok(english.includes('Clear filter'), 'engelskt rensa-val')
 assert.equal(renderText(pane.data.tabTitle()).join(''), 'SessionView')
 locale = 'sv'
 

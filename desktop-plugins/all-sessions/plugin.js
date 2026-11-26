@@ -23,6 +23,7 @@
 import {
   Codicon,
   ContextMenu,
+  ContextMenuCheckboxItem,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
@@ -46,7 +47,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'all-sessions'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '0.4.1'
+const VERSION = '0.5.0'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -57,6 +58,14 @@ const ROW_LIMIT = 500
 
 /** Projektlistan är profil-scopad och ändras sällan: en kort cache räcker. */
 const PROJECT_CACHE_TTL_MS = 60_000
+
+/**
+ * Listans vy-inställningar (filter + sortering) sparas per maskin, precis som
+ * panelens synlighet. De hör till användarens arbetssätt, inte till sessionen.
+ */
+const VIEW_KEY = 'hermes.desktop.all-sessions.view.v1'
+
+const VIEW_DEFAULT = { onlyToday: false, onlyUnread: false, sort: 'recent' }
 
 const PROFILE_LABELS = {
   bulk: 'Bulk',
@@ -128,7 +137,11 @@ const MESSAGES = {
     archive: 'Archive',
     archiveFailed: 'Could not archive the session',
     archived: 'Session archived',
+    clearFilter: 'Clear filter',
     empty: 'No sessions yet.',
+    filterHint: 'Right-click for filters and sorting',
+    filterToday: 'Today only',
+    filterUnread: 'Unread only',
     loadError: 'Could not read the sessions',
     moveBusy: 'This session is working right now. Move it when it finishes.',
     moveFailed: 'Could not move the session',
@@ -136,6 +149,7 @@ const MESSAGES = {
     moveNoProjects: 'No other projects',
     moveToProject: 'Move to project',
     moved: label => `Moved to ${label}`,
+    noMatches: 'No sessions match the filter.',
     now: 'now',
     openTab: 'Open in new tab',
     openWindow: 'Open in its own window',
@@ -168,8 +182,14 @@ const MESSAGES = {
     recents: 'Recent',
     refresh: 'Refresh',
     refreshLabel: 'Refresh the list',
+    sort: 'Sort',
+    sortOldest: 'Oldest first',
+    sortRecent: 'Newest first',
+    sortUnread: 'Unread first',
     tab: 'SessionView',
     title: 'SessionView',
+    today: 'Today',
+    unread: 'Unread',
     unpin: 'Unpin',
     unpinAction: title => `Unpin ${title}`,
     unpinFailed: 'Could not unpin the session',
@@ -180,7 +200,11 @@ const MESSAGES = {
     archive: 'Arkivera',
     archiveFailed: 'Kunde inte arkivera sessionen',
     archived: 'Sessionen arkiverad',
+    clearFilter: 'Rensa filter',
     empty: 'Inga sessioner än.',
+    filterHint: 'Högerklicka för filter och sortering',
+    filterToday: 'Visa endast i dag',
+    filterUnread: 'Visa endast oläst',
     loadError: 'Kunde inte läsa sessionerna',
     moveBusy: 'Sessionen arbetar just nu. Flytta den när den är klar.',
     moveFailed: 'Kunde inte flytta sessionen',
@@ -188,6 +212,7 @@ const MESSAGES = {
     moveNoProjects: 'Inga andra projekt',
     moveToProject: 'Flytta till projekt',
     moved: label => `Flyttad till ${label}`,
+    noMatches: 'Inga sessioner matchar filtret.',
     now: 'nu',
     openTab: 'Öppna i ny flik',
     openWindow: 'Öppna i eget fönster',
@@ -220,8 +245,14 @@ const MESSAGES = {
     recents: 'Senaste',
     refresh: 'Uppdatera',
     refreshLabel: 'Uppdatera listan',
+    sort: 'Sortera',
+    sortOldest: 'Äldsta först',
+    sortRecent: 'Senaste först',
+    sortUnread: 'Olästa först',
     tab: 'SessionView',
     title: 'SessionView',
+    today: 'I dag',
+    unread: 'Olästa',
     unpin: 'Avpinna',
     unpinAction: title => `Avpinna ${title}`,
     unpinFailed: 'Kunde inte avpinna sessionen',
@@ -308,6 +339,83 @@ function noteFor(row, t) {
   ]
   if (row?.is_active) bits.push(t('working'))
   return bits.join(' · ')
+}
+
+// ── vy: filter och sortering ───────────────────────────────────────────────
+
+/** Läser sparade vy-inställningar; okänd eller trasig data faller tillbaka. */
+function readView() {
+  try {
+    const raw = window.localStorage.getItem(VIEW_KEY)
+    const saved = raw ? JSON.parse(raw) : null
+
+    return {
+      onlyToday: saved?.onlyToday === true,
+      onlyUnread: saved?.onlyUnread === true,
+      sort: saved?.sort === 'oldest' || saved?.sort === 'unread' ? saved.sort : VIEW_DEFAULT.sort
+    }
+  } catch {
+    return { ...VIEW_DEFAULT }
+  }
+}
+
+function writeView(view) {
+  try {
+    window.localStorage.setItem(VIEW_KEY, JSON.stringify(view))
+  } catch {
+    /* lagringen kan vara otillgänglig; vyn gäller då bara den här sessionen */
+  }
+}
+
+/** En rad räknas som "i dag" när dess senaste aktivitet är dagens datum, lokalt. */
+function isToday(seconds) {
+  const stamp = Number(seconds || 0) * 1000
+  if (!Number.isFinite(stamp) || stamp <= 0) return false
+
+  const then = new Date(stamp)
+  const now = new Date()
+
+  return (
+    then.getFullYear() === now.getFullYear() &&
+    then.getMonth() === now.getMonth() &&
+    then.getDate() === now.getDate()
+  )
+}
+
+function isFiltering(view) {
+  return Boolean(view?.onlyToday || view?.onlyUnread)
+}
+
+function hasCustomView(view) {
+  return isFiltering(view) || (view?.sort && view.sort !== VIEW_DEFAULT.sort)
+}
+
+function sortRows(rows, sort) {
+  const byActivity = (a, b) => Number(b.last_active || 0) - Number(a.last_active || 0)
+
+  if (sort === 'oldest') {
+    return [...rows].sort((a, b) => Number(a.last_active || 0) - Number(b.last_active || 0))
+  }
+
+  if (sort === 'unread') {
+    // Olästa först, därefter nyaste aktivitet — en oläst rad tappar aldrig sin plats
+    // till en läst rad bara för att den är nyare.
+    return [...rows].sort(
+      (a, b) => Number(Boolean(b.unread)) - Number(Boolean(a.unread)) || byActivity(a, b)
+    )
+  }
+
+  return [...rows].sort(byActivity)
+}
+
+/** Filter + sortering i en funktion så panelen och testerna delar samma regel. */
+function applyView(rows, view) {
+  let visible = rows
+
+  if (view?.onlyUnread) visible = visible.filter(row => row?.unread === true)
+  if (view?.onlyToday) visible = visible.filter(row => isToday(row?.last_active))
+
+  return sortRows(visible, view?.sort)
 }
 
 /**
@@ -404,25 +512,117 @@ function PaneTabTitle() {
 
 // ── komponenter ────────────────────────────────────────────────────────────
 
-function SectionLabel({ children, count }) {
-  return jsxs('div', {
-    className: 'flex shrink-0 items-center gap-1.5 px-2 pb-1 pt-3 leading-none',
+/** Ett kryss framför det val som gäller; samma tecken som appens egna menyer. */
+function CheckMark() {
+  return jsx(Codicon, { name: 'check', size: '0.75rem' })
+}
+
+/**
+ * Listans vy-meny: två filter och tre sorteringar. Menyn ligger på panelhuvudet
+ * och på båda sektionsrubrikerna, så ett högerklick var som helst på listans
+ * rubriker öppnar den. Valen sparas per maskin.
+ */
+function ViewMenu({ onChange, onClear, t, view }) {
+  const sortItem = (id, label) =>
+    jsx(
+      ContextMenuItem,
+      {
+        onSelect: () => onChange({ sort: id }),
+        children: jsxs('span', {
+          className: 'flex items-center gap-1.5',
+          children: [
+            jsx('span', {
+              className: 'grid w-3.5 shrink-0 place-items-center',
+              children: view.sort === id ? jsx(CheckMark, {}) : null
+            }),
+            jsx('span', { children: label })
+          ]
+        })
+      },
+      id
+    )
+
+  return jsxs(ContextMenuContent, {
+    className: 'w-56',
     children: [
-      jsx('span', {
-        'aria-hidden': 'true',
-        className: 'inline-block size-2 shrink-0 rounded-[1px] bg-(--theme-primary)'
+      jsx(ContextMenuCheckboxItem, {
+        checked: Boolean(view.onlyUnread),
+        onCheckedChange: value => onChange({ onlyUnread: value === true }),
+        children: t('filterUnread')
       }),
-      jsx('span', {
-        className:
-          'min-w-0 truncate text-[0.64rem] font-semibold uppercase tracking-[0.16em] text-(--theme-primary)',
-        children
+      jsx(ContextMenuCheckboxItem, {
+        checked: Boolean(view.onlyToday),
+        onCheckedChange: value => onChange({ onlyToday: value === true }),
+        children: t('filterToday')
       }),
-      typeof count === 'number'
-        ? jsx('span', {
-            className: 'shrink-0 text-[0.6875rem] font-medium text-(--ui-text-quaternary)',
-            children: String(count)
+      jsx(ContextMenuSeparator, {}),
+      jsxs(ContextMenuSub, {
+        children: [
+          jsx(ContextMenuSubTrigger, {
+            children: jsxs('span', {
+              className: 'flex items-center gap-2',
+              children: [
+                jsx(Codicon, { name: 'sort-precedence', size: '0.8125rem' }),
+                jsx('span', { children: t('sort') })
+              ]
+            })
+          }),
+          jsx(ContextMenuSubContent, {
+            className: 'w-48',
+            children: [
+              sortItem('recent', t('sortRecent')),
+              sortItem('oldest', t('sortOldest')),
+              sortItem('unread', t('sortUnread'))
+            ]
           })
-        : null
+        ]
+      }),
+      jsx(ContextMenuSeparator, {}),
+      jsx(ContextMenuItem, {
+        disabled: !hasCustomView(view),
+        onSelect: onClear,
+        children: jsxs('span', {
+          className: 'flex items-center gap-2',
+          children: [
+            jsx(Codicon, { name: 'clear-all', size: '0.8125rem' }),
+            jsx('span', { children: t('clearFilter') })
+          ]
+        })
+      })
+    ]
+  })
+}
+
+function SectionLabel({ children, count, onChange, onClear, t, view }) {
+  return jsxs(ContextMenu, {
+    children: [
+      jsx(ContextMenuTrigger, {
+        asChild: true,
+        children: jsxs('div', {
+          className:
+            'flex shrink-0 cursor-default items-center gap-1.5 rounded-[4px] px-2 pb-1 pt-3 leading-none hover:bg-(--ui-control-hover-background)',
+          title: t('filterHint'),
+          children: [
+            jsx('span', {
+              'aria-hidden': 'true',
+              className: 'inline-block size-2 shrink-0 rounded-[1px] bg-(--theme-primary)'
+            }),
+            jsx('span', {
+              className:
+                'min-w-0 truncate text-[0.64rem] font-semibold uppercase tracking-[0.16em] text-(--theme-primary)',
+              children
+            }),
+            typeof count === 'number'
+              ? jsx('span', {
+                  className:
+                    'shrink-0 text-[0.6875rem] font-medium text-(--ui-text-quaternary)',
+                  children: String(count)
+                })
+              : null
+          ]
+        })
+      }),
+      jsx(ViewMenu, { onChange, onClear, t, view })
     ]
   })
 }
@@ -529,6 +729,7 @@ function SessionMenu({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
 
 function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
   const pinned = Boolean(row.pinned)
+  const unread = row?.unread === true
   const source = platformOf(row)
   const icon = PLATFORM_ICONS[source] || 'comment'
   const color = platformColor(source)
@@ -570,7 +771,7 @@ function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
                   className: 'min-w-0 flex-1 self-center',
                   children: [
                     jsx('span', {
-                      className: `block truncate text-[0.8125rem] text-(--ui-text-secondary) group-hover/row:text-foreground ${SIDEBAR_TRUNCATED_LEADING}`,
+                      className: `block truncate text-[0.8125rem] ${unread ? 'font-medium text-foreground' : 'text-(--ui-text-secondary)'} group-hover/row:text-foreground ${SIDEBAR_TRUNCATED_LEADING}`,
                       children: title
                     }),
                     jsx('span', {
@@ -620,6 +821,8 @@ function Pane() {
   const [bust, setBust] = useState(0)
   const [pendingPin, setPendingPin] = useState({})
   const [hidden, setHidden] = useState({})
+  // Vyn läses en gång per montering: filtren hör till maskinen, inte sessionen.
+  const [view, setViewState] = useState(readView())
 
   // Panelen ligger som en flik i sidomenyn. Den pollar var 20:e sekund och
   // hämtar om när fönstret får fokus; backendcachen (8 s) ser till att flera
@@ -637,8 +840,9 @@ function Pane() {
 
   const rows = useMemo(() => {
     // Backend levererar redan två grupper sorterade på last_active; slå ihop,
-    // applicera pinnade-överstyrningar (så en pinnad rad flyttar sig direkt)
-    // och sortera om — listan ska alltid vara nyaste aktivitet överst.
+    // applicera pinnade-överstyrningar (så en pinnad rad flyttar sig direkt),
+    // kör användarens filter/sortering och dela upp igen. Listan ska alltid ha
+    // pinnade överst och nyaste aktivitet överst inom varje grupp.
     const all = [...(data?.pinned || []), ...(data?.recents || [])]
       .filter(row => !hidden[durableId(row)])
       .map(row => {
@@ -647,10 +851,14 @@ function Pane() {
         return typeof override === 'boolean' ? { ...row, pinned: override } : row
       })
 
-    all.sort((a, b) => Number(b.last_active || 0) - Number(a.last_active || 0))
+    const visible = applyView(all, view)
 
-    return { pinned: all.filter(row => row.pinned), recents: all.filter(row => !row.pinned) }
-  }, [data, hidden, pendingPin])
+    return {
+      all: all.length,
+      pinned: visible.filter(row => row.pinned),
+      recents: visible.filter(row => !row.pinned)
+    }
+  }, [data, hidden, pendingPin, view])
 
   const open = useCallback((row, intent = 'in-place') => {
     if (!row?.id) return
@@ -665,6 +873,16 @@ function Pane() {
     setBust(value => value + 1)
     queryClient.invalidateQueries({ queryKey: QUERY_KEY })
   }, [queryClient])
+
+  // Vyändringen gäller direkt och sparas per maskin. Den läses från lagringen
+  // som bas, så två snabba val i rad aldrig tappar det första.
+  const setView = useCallback(patch => {
+    const next = { ...readView(), ...patch }
+    writeView(next)
+    setViewState(next)
+  }, [])
+
+  const clearView = useCallback(() => setView(VIEW_DEFAULT), [setView])
 
   const togglePin = useCallback(
     row => {
@@ -758,13 +976,20 @@ function Pane() {
 
   const total = rows.pinned.length + rows.recents.length
   const loading = query.isLoading && !data
+  const filtering = isFiltering(view)
+  const filterLabel = [view.onlyUnread ? t('unread') : null, view.onlyToday ? t('today') : null]
+    .filter(Boolean)
+    .join(' · ')
 
   const rowProps = {
     onArchive: archive,
+    onChange: setView,
+    onClear: clearView,
     onMove: moveToProject,
     onOpen: open,
     onTogglePin: togglePin,
-    t
+    t,
+    view
   }
 
   return jsxs('div', {
@@ -773,20 +998,46 @@ function Pane() {
       jsxs('div', {
         className: 'flex shrink-0 items-center justify-between gap-2 px-2 pb-1 pt-2',
         children: [
-          jsxs('div', {
-            className: 'flex min-w-0 items-center gap-1.5',
+          jsxs(ContextMenu, {
             children: [
-              jsx(PluginMark, { className: 'size-3.5 shrink-0 text-(--theme-primary)' }),
-              jsx('span', {
-                className: 'truncate text-[0.75rem] font-medium text-(--ui-text-secondary)',
-                children: t('title')
+              jsx(ContextMenuTrigger, {
+                asChild: true,
+                children: jsxs('div', {
+                  className:
+                    'flex min-w-0 cursor-default items-center gap-1.5 rounded-[4px] pr-1 hover:bg-(--ui-control-hover-background)',
+                  title: t('filterHint'),
+                  children: [
+                    jsx(PluginMark, { className: 'size-3.5 shrink-0 text-(--theme-primary)' }),
+                    jsx('span', {
+                      className: 'truncate text-[0.75rem] font-medium text-(--ui-text-secondary)',
+                      children: t('title')
+                    }),
+                    data
+                      ? jsx('span', {
+                          className: 'shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)',
+                          children: filtering ? `${total}/${rows.all}` : String(total)
+                        })
+                      : null,
+                    // Aktivt filter syns i huvudet och släpps med ett klick;
+                    // samma val finns i högerklicksmenyn.
+                    filtering
+                      ? jsx('button', {
+                          type: 'button',
+                          'aria-label': t('clearFilter'),
+                          title: t('clearFilter'),
+                          className:
+                            'flex min-w-0 shrink items-center gap-1 rounded-full border border-(--ui-stroke-secondary) px-1.5 py-0.5 text-[0.625rem] leading-none text-(--ui-text-tertiary) hover:text-foreground',
+                          onClick: clearView,
+                          children: [
+                            jsx(Codicon, { name: 'filter', size: '0.625rem' }),
+                            jsx('span', { className: 'truncate', children: filterLabel })
+                          ]
+                        })
+                      : null
+                  ]
+                })
               }),
-              data
-                ? jsx('span', {
-                    className: 'shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)',
-                    children: String(total)
-                  })
-                : null
+              jsx(ViewMenu, { onChange: setView, onClear: clearView, t, view })
             ]
           }),
           jsx('button', {
@@ -836,7 +1087,14 @@ function Pane() {
           rows.pinned.length
             ? jsxs('div', {
                 children: [
-                  jsx(SectionLabel, { count: rows.pinned.length, children: t('pinned') }),
+                  jsx(SectionLabel, {
+                    children: t('pinned'),
+                    count: rows.pinned.length,
+                    onChange: setView,
+                    onClear: clearView,
+                    t,
+                    view
+                  }),
                   rows.pinned.map(row => jsx(SessionRow, { row, ...rowProps }, durableId(row)))
                 ]
               })
@@ -844,15 +1102,33 @@ function Pane() {
           rows.recents.length
             ? jsxs('div', {
                 children: [
-                  jsx(SectionLabel, { count: rows.recents.length, children: t('recents') }),
+                  jsx(SectionLabel, {
+                    children: t('recents'),
+                    count: rows.recents.length,
+                    onChange: setView,
+                    onClear: clearView,
+                    t,
+                    view
+                  }),
                   rows.recents.map(row => jsx(SessionRow, { row, ...rowProps }, durableId(row)))
                 ]
               })
             : null,
           data && !total && !errors.length
-            ? jsx('div', {
+            ? jsxs('div', {
                 className: 'px-2 pt-3 text-[0.75rem] text-(--ui-text-quaternary)',
-                children: t('empty')
+                children: [
+                  jsx('div', { children: filtering ? t('noMatches') : t('empty') }),
+                  filtering
+                    ? jsx('button', {
+                        type: 'button',
+                        className:
+                          'mt-1 rounded-[4px] text-[0.6875rem] text-(--theme-primary) hover:underline',
+                        onClick: clearView,
+                        children: t('clearFilter')
+                      })
+                    : null
+                ]
               })
             : null
         ]

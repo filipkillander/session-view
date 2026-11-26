@@ -4,6 +4,22 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.5.0 - 2026-11-26
+
+- SessionView har fått en vy-meny på högerklick i panelhuvudet och på båda
+  sektionsrubrikerna (Pinnade och Senaste): **Visa endast oläst**, **Visa endast
+  i dag**, sortering (**Senaste först**, **Äldsta först**, **Olästa först**) och
+  **Rensa filter**. Valen sparas per maskin, så listan öppnar i samma vy nästa
+  gång.
+- Ett aktivt filter syns som en chip i panelhuvudet, räknaren visar
+  `visade/total` och ett klick på chipen rensar vyn. Matchar inget visas
+  "Inga sessioner matchar filtret." med en rensa-knapp.
+- Olästa rader får fetare titel, så olästfiltret går att läsa av även utan
+  filtret påslaget. Åldern, statuspricken och plattformsikonen är oförändrade.
+- Filtret gäller bara det som redan hämtats; backend, hämtningsfönster och
+  pollintervall är oförändrade. "I dag" betyder dagens datum lokalt för radens
+  senaste aktivitet.
+
 ## 0.4.4 - 2026-11-26
 
 - Pinnade rader har ingen pin-knapp på högersidan längre: sektionen säger redan

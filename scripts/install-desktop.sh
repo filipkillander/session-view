@@ -2,13 +2,14 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 --expect-host HOST --expect-user USER --profile default|NAME --expect-revision SHA --expect-remote OWNER/REPO" >&2
+  echo "usage: $0 --expect-host HOST --expect-user USER (--profile default|NAME | --client) --expect-revision SHA --expect-remote OWNER/REPO" >&2
   exit 2
 }
 
 expect_host=""
 expect_user=""
 profile=""
+client_mode="0"
 expect_revision=""
 expect_remote=""
 
@@ -17,13 +18,19 @@ while [[ $# -gt 0 ]]; do
     --expect-host) expect_host="${2:-}"; shift 2 ;;
     --expect-user) expect_user="${2:-}"; shift 2 ;;
     --profile) profile="${2:-}"; shift 2 ;;
+    --client) client_mode="1"; shift ;;
     --expect-revision) expect_revision="${2:-}"; shift 2 ;;
     --expect-remote) expect_remote="${2:-}"; shift 2 ;;
     *) usage ;;
   esac
 done
 
-[[ -n "$expect_host" && -n "$expect_user" && -n "$profile" && -n "$expect_revision" && -n "$expect_remote" ]] || usage
+if [[ "$client_mode" == "1" ]]; then
+  [[ -n "$expect_host" && -n "$expect_user" && -n "$expect_revision" && -n "$expect_remote" ]] || usage
+  [[ -z "$profile" ]] || { echo "refusing: --client and --profile are mutually exclusive" >&2; exit 1; }
+else
+  [[ -n "$expect_host" && -n "$expect_user" && -n "$profile" && -n "$expect_revision" && -n "$expect_remote" ]] || usage
+fi
 [[ "$(hostname)" == "$expect_host" ]] || { echo "refusing: host mismatch" >&2; exit 1; }
 [[ "$(id -un)" == "$expect_user" ]] || { echo "refusing: user mismatch" >&2; exit 1; }
 
@@ -53,27 +60,37 @@ desktop_record="$HOME/Library/Application Support/Hermes/active-profile.json"
 cli_record="$HOME/.hermes/active_profile"
 desktop_profile=""
 cli_profile=""
-if [[ -f "$desktop_record" ]]; then
-  desktop_profile="$(/usr/bin/plutil -extract profile raw "$desktop_record" 2>/dev/null || true)"
-  [[ -n "$desktop_profile" ]] || { echo "refusing: cannot resolve active Desktop profile" >&2; exit 1; }
-fi
-if [[ -f "$cli_record" ]]; then
-  cli_profile="$(tr -d '[:space:]' < "$cli_record")"
-  [[ -n "$cli_profile" ]] || { echo "refusing: cannot resolve active Hermes profile" >&2; exit 1; }
-fi
-if [[ -n "$desktop_profile" && -n "$cli_profile" && "$desktop_profile" != "$cli_profile" ]]; then
-  echo "refusing: active Desktop and Hermes profiles disagree" >&2
-  exit 1
-fi
-active_profile="${desktop_profile:-${cli_profile:-default}}"
-[[ "$profile" == "$active_profile" ]] || { echo "refusing: requested profile is not active" >&2; exit 1; }
-
-if [[ "$profile" == "default" ]]; then
-  target_home="$HOME/.hermes"
+if [[ "$client_mode" == "1" ]]; then
+  # Klientmaskin: Desktop kör mot en gateway på en annan host, så den aktiva
+  # gateway-profilen har ingen lokal profilhome här. Desktop läser ändå alltid
+  # sina plugins från app-roten, som är profiloberoende. Host, användare, ren
+  # main på exakt revision, privat remote, verify och hash-återläsning gäller
+  # oförändrat; bara profilhome-kontrollen faller bort.
+  [[ -d "$HOME/.hermes" ]] || { echo "refusing: no Hermes app root" >&2; exit 1; }
+  active_profile="(client)"
 else
-  target_home="$HOME/.hermes/profiles/$profile"
+  if [[ -f "$desktop_record" ]]; then
+    desktop_profile="$(/usr/bin/plutil -extract profile raw "$desktop_record" 2>/dev/null || true)"
+    [[ -n "$desktop_profile" ]] || { echo "refusing: cannot resolve active Desktop profile" >&2; exit 1; }
+  fi
+  if [[ -f "$cli_record" ]]; then
+    cli_profile="$(tr -d '[:space:]' < "$cli_record")"
+    [[ -n "$cli_profile" ]] || { echo "refusing: cannot resolve active Hermes profile" >&2; exit 1; }
+  fi
+  if [[ -n "$desktop_profile" && -n "$cli_profile" && "$desktop_profile" != "$cli_profile" ]]; then
+    echo "refusing: active Desktop and Hermes profiles disagree" >&2
+    exit 1
+  fi
+  active_profile="${desktop_profile:-${cli_profile:-default}}"
+  [[ "$profile" == "$active_profile" ]] || { echo "refusing: requested profile is not active" >&2; exit 1; }
+
+  if [[ "$profile" == "default" ]]; then
+    target_home="$HOME/.hermes"
+  else
+    target_home="$HOME/.hermes/profiles/$profile"
+  fi
+  [[ -f "$target_home/config.yaml" ]] || { echo "refusing: target HERMES_HOME has no config.yaml" >&2; exit 1; }
 fi
-[[ -f "$target_home/config.yaml" ]] || { echo "refusing: target HERMES_HOME has no config.yaml" >&2; exit 1; }
 
 # Desktop resolves its plugins from the app-level root, one folder whichever
 # profile is active: `desktop_plugins_root()` is `get_default_hermes_root() /
@@ -97,4 +114,4 @@ mv "$temp_file" "$target_file"
 
 cmp -s "$source_file" "$target_file" || { echo "refusing: installed file hash mismatch" >&2; exit 1; }
 sha256="$(shasum -a 256 "$target_file" | awk '{print $1}')"
-echo "installed all-sessions Desktop plugin: host=$expect_host user=$expect_user profile=$profile revision=$expect_revision sha256=$sha256"
+echo "installed all-sessions Desktop plugin: host=$expect_host user=$expect_user profile=${profile:-client} revision=$expect_revision sha256=$sha256"

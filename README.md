@@ -130,6 +130,23 @@ Pass the secret-free GitHub `OWNER/REPOSITORY` identity, never a remote URL
 containing credentials. Restarting Hermes Desktop is a separate runtime action
 (⌘R reloads desktop plugins).
 
+### Klientmaskin (Desktop mot en gateway på annan host)
+
+En klient som MBP kör Desktop mot en gateway på en annan maskin och har därför
+ingen lokal profilhome för den profilen. Desktop läser ändå alltid sina plugins
+från app-roten, som är profiloberoende. Installera därför med `--client`, som
+hoppar över bara profilhome-kontrollen; host, användare, ren `main` på exakt
+revision, privat remote, `scripts/verify.sh` och hash-återläsning gäller
+oförändrat:
+
+```bash
+scripts/install-desktop.sh --client \
+  --expect-host "$(hostname)" \
+  --expect-user "$(id -un)" \
+  --expect-revision "$(git rev-parse HEAD)" \
+  --expect-remote "filipkillander/all-sessions"
+```
+
 ## Backend install
 
 ```bash

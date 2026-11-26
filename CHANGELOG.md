@@ -4,6 +4,12 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+- `scripts/install-desktop.sh --client` installerar Desktop-halvan på en
+  klientmaskin som kör Desktop mot en gateway på en annan host och därför
+  saknar lokal profilhome. Bara profilhome-kontrollen hoppas över: host,
+  användare, ren `main` på exakt revision, privat remote, `verify.sh` och
+  hash-återläsning gäller oförändrat.
+
 ## 0.5.0 - 2026-11-26
 
 - SessionView har fått en vy-meny på högerklick i panelhuvudet och på båda

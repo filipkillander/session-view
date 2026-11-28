@@ -18,3 +18,20 @@ Before editing or installing:
 
 Do not restart Desktop or a Hermes service, change credentials/gateways, or
 trigger an external/physical action without the separately required approval.
+
+## Efter installation
+
+Desktop-halvan laddas om av appens egen filbevakare på
+`~/.hermes/desktop-plugins/`; kommandot ⌘K → "Reload desktop plugins" tvingar
+fram samma sak.
+
+Backend-halvan monteras som `/api/plugins/all-sessions/` av dashboard-tjänsten
+(`ai.hermes.dashboard-lumi`, port 9119), inte av gatewayn. En ändring i
+`dashboard/` blir därför live med en omstart av just den tjänsten:
+
+    launchctl kickstart -k gui/$(id -u)/ai.hermes.dashboard-lumi
+
+Gatewayn behöver inte startas om för plugin-rutter, och en full
+`restart-hermes-kmros` kostar 20 till 30 minuters drain av live-sessioner i onödan.
+Bevisa alltid med rutten själv efteråt: `turn`, `subagents` och `kanban` ska
+finnas på raderna, inte bara ett 200-svar.

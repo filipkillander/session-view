@@ -604,6 +604,16 @@ assert.ok(allPlatforms, 'alla-plattformar-raden är aktiv när ett filter gälle
 allPlatforms.props.onSelect()
 assert.equal(JSON.parse(store.get(VIEW_KEY)).sources, null, 'alla plattformar valda igen')
 
+// Inget val alls är ett giltigt, tomt läge — och det går att ta sig ur.
+store.set(VIEW_KEY, JSON.stringify({ ...VIEW_DEFAULT_JSON, sources: [] }))
+const emptyTree = pane.render()
+assert.equal(rowOrder(emptyTree).length, 0, 'tomt plattformsval visar inga rader')
+assert.ok(flatText(emptyTree).includes('0 plattformar'), 'chip säger hur många som är valda')
+assert.ok(
+  flatText(emptyTree).includes('Inga sessioner matchar filtret.'),
+  'tomt läge förklarar varför listan är tom'
+)
+
 // ── Cron ────────────────────────────────────────────────────────────────────
 // Cron är ett eget val: först då hämtas cron-fönstret (eget, mindre limit) och
 // raderna sorteras in bland de andra på senaste aktivitet.

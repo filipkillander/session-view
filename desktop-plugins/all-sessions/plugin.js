@@ -1217,11 +1217,9 @@ function Pane() {
   const platformFilterLabel =
     view.sources === null
       ? null
-      : view.sources.length > 2
+      : view.sources.length > 2 || view.sources.length === 0
         ? t('platformsCount', view.sources.length)
-        : view.sources.length
-          ? view.sources.map(id => platformLabel(id, t)).join(', ')
-          : t('noPlatforms')
+        : view.sources.map(id => platformLabel(id, t)).join(', ')
   const filterLabel = [
     platformFilterLabel,
     view.onlyUnread ? t('unread') : null,

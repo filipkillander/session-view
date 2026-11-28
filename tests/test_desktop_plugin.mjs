@@ -110,6 +110,11 @@ const cronRows = {
 // renderas och vad de gör, inte om Radix interna livscykel.
 const passthrough = name => function Stub(props) { return props.children }
 
+// Fokus-atomen: appen säger vilken session som är öppen i fönstret. Testet
+// flyttar värdet och renderar om, så markeringen bevisas följa fokus — inte en
+// konstant.
+let focusedSession = 'recent-1'
+
 // Minimal i18n-spegel: panelen registrerar sv + en, testet växlar språk och
 // läser upp slår upp samma dot-paths som appens translator.
 const bundles = {}
@@ -196,7 +201,13 @@ const sdk = synthetic(
 
         return Promise.resolve({ ok: true, projects: [] })
       },
-      state: { profile: { get: () => 'lumi' } },
+      state: {
+        profile: { get: () => 'lumi' },
+        focusedStoredSessionId: {
+          get: () => focusedSession,
+          listen: () => () => {}
+        }
+      },
       sessions: {
         pin(id, pinned) {
           calls.push({ kind: 'pin', id, pinned })
@@ -217,11 +228,17 @@ const sdk = synthetic(
   }
 )
 
-const react = synthetic('react', ['useCallback', 'useEffect', 'useMemo', 'useState'], module => {
+const react = synthetic('react', ['useCallback', 'useEffect', 'useMemo', 'useRef', 'useState'], module => {
   module.setExport('useCallback', fn => fn)
   module.setExport('useEffect', () => {})
   module.setExport('useMemo', fn => fn())
-  module.setExport('useState', initial => [initial, () => {}])
+  module.setExport('useRef', value => ({ current: value }))
+  // React tillåter lat initial: `useState(fn)` kör fn. Stubben gör samma sak,
+  // annars blir panelens fokus-läsning en funktion i stället för ett id.
+  module.setExport('useState', initial => [
+    typeof initial === 'function' ? initial() : initial,
+    () => {}
+  ])
 })
 
 const runtime = synthetic('jsx-runtime', ['jsx', 'jsxs'], module => {
@@ -392,6 +409,42 @@ assert.equal(pinnedAgeHits, 1, 'pinnad rad visar åldern en gång')
 const dotIds = new Set(calls.filter(call => call.kind === 'status-dot').map(call => call.storedSessionId))
 assert.equal(dotIds.size, 3, 'en statusprick per rad')
 assert.ok(dotIds.has('recent-1'))
+
+// Fokuserad session: exakt en rad är märkt, och det är sessionen som är öppen i
+// fönstret — inte en rad som råkade vara aktiv eller oläst.
+const focusedRows = collect(tree, node => node.props?.['aria-current'] === 'true')
+assert.equal(focusedRows.length, 1, 'exakt en rad är märkt som fokuserad')
+assert.equal(focusedRows[0].props['data-session-id'], 'recent-1')
+assert.equal(focusedRows[0].props['data-focused'], 'true')
+assert.match(String(focusedRows[0].props.title), /öppen i fönstret/, 'tooltip namnger fokus')
+
+// Märkningen har två tecken (tonad botten + vänsterkant) och fetare titel.
+const marked = collect(
+  tree,
+  node =>
+    node.type === 'span' &&
+    node.props?.['aria-hidden'] === 'true' &&
+    node.props?.style?.backgroundColor &&
+    node.props?.style?.width === undefined
+)
+assert.equal(marked.length, 1, 'en tonad botten på den fokuserade raden')
+assert.match(marked[0].props.style.backgroundColor, /var\(--theme-primary\)/)
+const bar = collect(tree, node => node.props?.style?.width === 2)
+assert.equal(bar.length, 1, 'en fast vänsterkant på den fokuserade raden')
+assert.match(bar[0].props.style.backgroundColor, /var\(--theme-primary\)/)
+assert.match(String(bar[0].props.className), /absolute left-0/, 'kanten ligger mot radens vänsterkant')
+assert.match(source, /unread \|\| focused \? 'font-medium/, 'fokuserad rad får fetare titel')
+
+// Fokus flyttar sig: samma panel renderar om och märker den nya sessionen.
+focusedSession = 'recent-2'
+const moved = collect(pane.render(), node => node.props?.['aria-current'] === 'true')
+assert.equal(moved.length, 1)
+assert.equal(moved[0].props['data-session-id'], 'recent-2')
+
+// En session som inte finns i listan (t.ex. filtrerad) ger ingen markering.
+focusedSession = 'not-in-list'
+assert.equal(collect(pane.render(), node => node.props?.['aria-current'] === 'true').length, 0)
+focusedSession = 'recent-1'
 
 // Plattformsikonen har en egen färg per plattform.
 const colored = collect(tree, node => typeof node.props?.style?.color === 'string').map(

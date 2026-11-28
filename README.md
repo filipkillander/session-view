@@ -66,6 +66,10 @@ för sig.
 - Klick öppnar sessionen och soft-swappar till dess profil vid behov.
   Cmd/Ctrl-klick öppnar i en ny flik. Radmenyn har **Öppna i ny flik** och
   **Öppna i eget fönster**.
+- Sessionen som är öppen i det här fönstret är märkt: tonad botten i
+  temaaccenten, en fast vänsterkant, fetare titel och `aria-current`. Märkningen
+  följer fönstrets fokus live, och listan scrollar fram raden när fokus flyttas
+  till en session som ligger utanför det synliga fältet.
 - Hovring visar en pin-knapp; pinnade rader visar den alltid.
 - Högerklick (eller menytangenten) ger radmenyn: pinna/avpinna, flytta till
   projekt (profilens projekt via `projects.list`), **Visa bara \<plattform\>**

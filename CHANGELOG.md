@@ -4,6 +4,17 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.8.0 - 2026-11-28
+
+- **Fokuserad session markeras i listan**: den session som är öppen i det här
+  fönstret får en tonad botten i temaaccenten, en fast vänsterkant och fetare
+  titel, plus `aria-current`. Markeringen följer fönstrets fokus live via
+  `host.state.focusedStoredSessionId` (reserv: `activeSessionId`), så den flyttar
+  sig när du byter session i sidomenyn eller i en ny flik. Radens tooltip säger
+  att det är sessionen du har öppen.
+- **Listan följer fokus**: när en annan session öppnas scrollar panelen fram
+  dess rad, men bara om raden ligger utanför det synliga fältet och bara en
+  gång per fokusbyte — en lista man själv scrollat i stannar där den är.
 - `scripts/install-desktop.sh --client` installerar Desktop-halvan på en
   klientmaskin som kör Desktop mot en gateway på annan host och därför
   saknar lokal profilhome. Bara profilhome-kontrollen hoppas över: host,

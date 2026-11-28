@@ -46,13 +46,13 @@ import {
   useQuery,
   useQueryClient
 } from '@hermes/plugin-sdk'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'all-sessions'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '0.7.0'
+const VERSION = '0.8.0'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -216,6 +216,7 @@ const MESSAGES = {
     filterHint: 'Right-click for filters and sorting',
     filterToday: 'Today only',
     filterUnread: 'Unread only',
+    focusedHint: 'The session open in this window',
     loadError: 'Could not read the sessions',
     moveBusy: 'This session is working right now. Move it when it finishes.',
     moveFailed: 'Could not move the session',
@@ -313,6 +314,7 @@ const MESSAGES = {
     filterHint: 'Högerklicka för filter och sortering',
     filterToday: 'Visa endast i dag',
     filterUnread: 'Visa endast oläst',
+    focusedHint: 'Sessionen du har öppen i fönstret',
     loadError: 'Kunde inte läsa sessionerna',
     moveBusy: 'Sessionen arbetar just nu. Flytta den när den är klar.',
     moveFailed: 'Kunde inte flytta sessionen',
@@ -459,6 +461,66 @@ function familyOf(row) {
 
 function durableId(row) {
   return row?._lineage_root_id || row?.id || ''
+}
+
+// ── fokus: sessionen som är öppen i det här fönstret ────────────────────────
+
+/**
+ * Appen håller den fokuserade sessionen i `host.state.focusedStoredSessionId`
+ * (och den körande sessionen i `activeSessionId`; äldre builds har bara den).
+ * Läses vid modulladdning: atomen finns när pluginmodulen evalueras, och en
+ * build utan den ska bara ge en panel utan markering — aldrig en krasch.
+ */
+const FOCUSED_ATOM = host?.state?.focusedStoredSessionId || host?.state?.activeSessionId || null
+
+function readFocusedSessionId() {
+  try {
+    if (typeof FOCUSED_ATOM?.get !== 'function') return null
+
+    const value = FOCUSED_ATOM.get()
+
+    return typeof value === 'string' && value ? value : null
+  } catch {
+    return null
+  }
+}
+
+/** Följer fokus-atomen. `listen` är appens egen väg; `subscribe` är reserven. */
+function useFocusedSessionId() {
+  const [id, setId] = useState(readFocusedSessionId)
+
+  useEffect(() => {
+    let alive = true
+    const update = () => {
+      const next = readFocusedSessionId()
+      if (alive) setId(next)
+    }
+
+    update()
+
+    let stop = null
+
+    try {
+      if (typeof FOCUSED_ATOM?.listen === 'function') stop = FOCUSED_ATOM.listen(update)
+      else if (typeof FOCUSED_ATOM?.subscribe === 'function') stop = FOCUSED_ATOM.subscribe(update)
+    } catch {
+      stop = null
+    }
+
+    return () => {
+      alive = false
+      if (typeof stop === 'function') stop()
+    }
+  }, [])
+
+  return id
+}
+
+/** Raden är den fokuserade sessionen, även när raden är en gren av tråden. */
+function isFocusedRow(row, focusedId) {
+  if (!focusedId) return false
+
+  return String(row?.id || '') === focusedId || String(durableId(row) || '') === focusedId
 }
 
 /** "Lumi · Discord · 2h" — agenten, plattformen och senaste aktivitet. */
@@ -1103,9 +1165,10 @@ function SessionMenu({ onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, o
   })
 }
 
-function SessionRow({ onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, row, t, view }) {
+function SessionRow({ focusedId, onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, row, t, view }) {
   const pinned = Boolean(row.pinned)
   const unread = row?.unread === true
+  const focused = isFocusedRow(row, focusedId)
   const source = platformOf(row)
   const icon = PLATFORM_ICONS[source] || 'comment'
   const color = platformColor(source)
@@ -1125,12 +1188,39 @@ function SessionRow({ onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, ro
           children: [
             jsxs('button', {
               type: 'button',
+              'aria-current': focused ? 'true' : undefined,
+              'data-focused': focused ? 'true' : undefined,
               'data-session-id': row.id,
-              className: `flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-[6px] py-1 pl-2 text-left hover:bg-(--ui-control-hover-background) ${pinned ? 'pr-2' : 'pr-6'}`,
-              title: `${title}\n${note}`,
+              className: `relative flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-[6px] py-1 pl-2 text-left hover:bg-(--ui-control-hover-background) ${pinned ? 'pr-2' : 'pr-6'}`,
+              title: focused ? `${title}\n${note}\n${t('focusedHint')}` : `${title}\n${note}`,
               onClick: event =>
                 onOpen(row, event.metaKey || event.ctrlKey ? 'tab' : 'in-place'),
               children: [
+                // Fokuserad rad: en tonad botten i temaaccenten och en fast
+                // vänsterkant. Två tecken, så raden syns även när listan är
+                // lång och ögat letar efter var man är.
+                focused
+                  ? jsx('span', {
+                      'aria-hidden': 'true',
+                      className:
+                        'pointer-events-none absolute inset-0 rounded-[6px]',
+                      style: {
+                        backgroundColor: 'color-mix(in srgb, var(--theme-primary) 14%, transparent)'
+                      }
+                    })
+                  : null,
+                focused
+                  ? jsx('span', {
+                      'aria-hidden': 'true',
+                      className: 'pointer-events-none absolute left-0 rounded-full',
+                      style: {
+                        backgroundColor: 'var(--theme-primary)',
+                        bottom: 3,
+                        top: 3,
+                        width: 2
+                      }
+                    })
+                  : null,
                 jsxs('span', {
                   className: 'flex shrink-0 items-center gap-1',
                   children: [
@@ -1151,7 +1241,7 @@ function SessionRow({ onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, ro
                   className: 'min-w-0 flex-1 self-center',
                   children: [
                     jsx('span', {
-                      className: `block truncate text-[0.8125rem] ${unread ? 'font-medium text-foreground' : 'text-(--ui-text-secondary)'} group-hover/row:text-foreground ${SIDEBAR_TRUNCATED_LEADING}`,
+                      className: `block truncate text-[0.8125rem] ${unread || focused ? 'font-medium text-foreground' : 'text-(--ui-text-secondary)'} group-hover/row:text-foreground ${SIDEBAR_TRUNCATED_LEADING}`,
                       children: title
                     }),
                     jsx('span', {
@@ -1307,6 +1397,12 @@ function Pane() {
   // arkivera, kvittera. Ingenting arkiveras förrän användaren tryckt Arkivera.
   const [cleanup, setCleanup] = useState(null)
 
+  // Sessionen som är öppen i det här fönstret markeras i listan, så man ser
+  // var man är någonstans bland alla hundratals trådar.
+  const focusedSessionId = useFocusedSessionId()
+  const scrollRef = useRef(null)
+  const handledFocusRef = useRef(null)
+
   // Panelen ligger som en flik i sidomenyn. Den pollar var 20:e sekund och
   // hämtar om när fönstret får fokus; backendcachen (8 s) ser till att flera
   // fönster inte mångdubblar profilskanningen.
@@ -1387,6 +1483,36 @@ function Pane() {
       .map(([id, count]) => ({ count, id, label: platformLabel(id, t) }))
       .sort((a, b) => a.label.localeCompare(b.label, 'sv'))
   }, [allRows, t])
+
+  // Följ fokus: när en annan session öppnas i fönstret scrollar listan fram
+  // dess rad om den ligger utanför det synliga fältet. Bara en gång per
+  // fokusbyte, så en lista man själv scrollat i stannar där den är.
+  useEffect(() => {
+    if (!focusedSessionId || handledFocusRef.current === focusedSessionId) return
+
+    const container = scrollRef.current
+    if (!container) return
+
+    let row = null
+
+    try {
+      row = container.querySelector(`[data-session-id="${CSS.escape(focusedSessionId)}"]`)
+    } catch {
+      row = null
+    }
+
+    // Raden kan komma först med nästa hämtning; då försöker vi igen.
+    if (!row) return
+
+    handledFocusRef.current = focusedSessionId
+
+    const box = row.getBoundingClientRect()
+    const frame = container.getBoundingClientRect()
+
+    if (box.top < frame.top || box.bottom > frame.bottom) {
+      row.scrollIntoView({ block: 'nearest' })
+    }
+  }, [data, focusedSessionId])
 
   const open = useCallback((row, intent = 'in-place') => {
     if (!row?.id) return
@@ -1650,6 +1776,7 @@ function Pane() {
 
   const rowProps = {
     families,
+    focusedId: focusedSessionId,
     onArchive: archive,
     onChange: setView,
     onCleanup: startCleanup,
@@ -1735,6 +1862,7 @@ function Pane() {
         : null,
       jsxs('div', {
         className: 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pb-3',
+        ref: scrollRef,
         children: [
           loading
             ? jsxs('div', {

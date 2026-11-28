@@ -40,6 +40,8 @@ en sparad stängning och en sparad döljning innan panelen adopteras igen.
 - `/sessions` läser samma korsprofil-lista som sidomenyn använder
   (`GET /api/profiles/sessions` med `order=recent`, `profile=all`), och
   projicerar raderna till de fält panelen renderar. Inget skrivs i backend.
+  `sources=<id[,id]>` begränsar svaret till de källorna; panelen använder det för
+  sitt eget cron-fönster.
 - Panelen skriver pin/unpin via `host.sessions.pin` (samma store som radens
   ⇧-klick), samt arkivering och projektflytt via gateway-RPC:erna
   `session.archive` respektive `session.workspace.move` — samma anrop som
@@ -70,7 +72,8 @@ för sig.
 - Panelen pollar bara medan fliken är synlig (20 s), och hämtar om direkt när
   den blir synlig igen.
 - Cron-körningar är undantagna som standard (`include_cron=0`) eftersom de har
-  en egen yta i sidomenyn.
+  en egen yta i sidomenyn. Krysset **Visa cron-körningar** hämtar dem i ett eget
+  fönster (`sources=cron`, 200 rader) i stället för att fylla 500-radsfönstret.
 
 ### Filter och sortering
 
@@ -80,14 +83,30 @@ Ett högerklick (eller menytangenten) i panelhuvudet eller på sektionsrubrikern
 - **Visa endast oläst**: bara sessioner med olästa svar.
 - **Visa endast i dag**: bara sessioner vars senaste aktivitet är dagens datum,
   lokalt.
+- **Visa cron-körningar**: tar in cron-körningarna i listan (av som standard).
+- **Plattformar**: en kryssruta per plattformsfamilj som finns i listan, med
+  antal rader. **Alla plattformar** längst upp släpper filtret.
 - **Sortera**: Senaste först (standard), Äldsta först eller Olästa först.
 - **Rensa filter**: tillbaka till standardvyn.
+
+Plattformskryssen är en allow-list: allt är ikryssat som standard, och att
+klicka bort en plattform visar de övriga. `cli`/`tui`/`local` räknas som
+**Terminal** och `gui` som **Desktop**, så en familj blir en kryssruta i stället
+för tre. Listan byggs av raderna som faktiskt finns — en plattform som inte
+förekommer erbjuds inte.
+
+Cron-körningar hämtas **aldrig** i samma fönster som konversationerna: de är
+hundratals per dygn och skulle tränga ut varje riktig tråd ur 500-radsfönstret.
+Krysset **Visa cron-körningar** slår i stället på en egen, mindre hämtning
+(200 rader, `sources=cron`) som slås ihop med listan och sorteras in på senaste
+aktivitet. Då blir **Cron** också en egen plattform i filtret.
 
 Vyn sparas per maskin (`hermes.desktop.all-sessions.view.v1` i localStorage) och
 gäller när panelen öppnas igen. Ett aktivt filter syns som chip i panelhuvudet,
 räknaren visar `visade/total`, och ett klick på chipen rensar vyn. Filtret arbetar
 på de rader som redan hämtats — det ändrar inget i backend, hämtningsfönstret
-eller pollintervallet. Olästa rader har fetare titel även utan filter.
+eller pollintervallet, med ett undantag: cron-krysset styr om cron-fönstret
+hämtas alls. Olästa rader har fetare titel även utan filter.
 
 ### Om fliken försvinner
 

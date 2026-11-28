@@ -82,6 +82,30 @@ const rows = {
   count: 3
 }
 
+// Cron-hämtningen är en egen begäran med eget, mindre fönster. Testet svarar
+// med en cron-rad bara på den vägen, så sammanslagningen går att bevisa.
+const cronRows = {
+  pinned: [],
+  recents: [
+    {
+      id: 'cron-1',
+      _lineage_root_id: null,
+      title: 'Cron-körning',
+      preview: 'nattpass',
+      profile: 'lumi',
+      source: 'cron',
+      handoff_platform: null,
+      pinned: false,
+      unread: false,
+      last_active: Date.now() / 1000 - 60,
+      is_active: false
+    }
+  ],
+  total: 1,
+  errors: [],
+  count: 1
+}
+
 // Radmenyns komponenter är rena stubbar: testet bryr sig om vilka val som
 // renderas och vad de gör, inte om Radix interna livscykel.
 const passthrough = name => function Stub(props) { return props.children }
@@ -181,10 +205,13 @@ const sdk = synthetic(
     })
     module.setExport('useQuery', options => {
       calls.push({ kind: 'query', queryKey: options.queryKey })
+      // Cron-frågan får sitt eget svar, så testet kan bevisa att raderna slås
+      // ihop — och att de inte dyker upp när vyn inte ber om cron.
+      const payload = options.queryKey.includes('cron') ? cronRows : rows
       // Kör queryFn så testet ser vilken backend-väg panelen faktiskt hämtar.
       Promise.resolve(options.queryFn()).catch(() => {})
 
-      return { data: rows, error: null, isFetching: false, isLoading: false }
+      return { data: payload, error: null, isFetching: false, isLoading: false }
     })
     module.setExport('useQueryClient', () => ({ invalidateQueries() {} }))
   }
@@ -241,7 +268,7 @@ plugin.register({
   rest(path) {
     calls.push({ kind: 'rest', path })
 
-    return Promise.resolve(rows)
+    return Promise.resolve(path.includes('sources=cron') ? cronRows : rows)
   }
 })
 
@@ -432,11 +459,37 @@ assert.equal(calls.find(call => call.kind === 'open')?.options.intent, 'in-place
 // Samma meny ligger på panelhuvudet och på båda sektionsrubrikerna. Vyn sparas
 // per maskin, så testet skriver och läser samma lagringsnyckel som panelen.
 const VIEW_KEY = 'hermes.desktop.all-sessions.view.v1'
+const VIEW_DEFAULT_JSON = { cron: false, onlyToday: false, onlyUnread: false, sort: 'recent', sources: null }
 
 function rowOrder(node) {
   return collect(node, item => item.type === 'button' && item.props?.['data-session-id']).map(
     item => item.props['data-session-id']
   )
+}
+
+function flatText(node) {
+  return renderText(node).join(' | ')
+}
+
+/** Ett kryss i vyn, hittat på sin synliga etikett (plattformskryssen bär antal). */
+function boxByLabel(node, label) {
+  return collect(
+    node,
+    item =>
+      typeof item.props?.onCheckedChange === 'function' &&
+      flatText(item).includes(label)
+  )[0]
+}
+
+/** Ett aktivt menyval, t.ex. "Alla plattformar" eller "Rensa filter". */
+function itemByLabel(node, label) {
+  return collect(
+    node,
+    item =>
+      item.props?.disabled === false &&
+      typeof item.props?.onSelect === 'function' &&
+      flatText(item).includes(label)
+  )[0]
 }
 
 assert.deepEqual(
@@ -447,6 +500,9 @@ assert.deepEqual(
 
 assert.ok(text.includes('Visa endast oläst'), 'olästfiltret finns i menyn')
 assert.ok(text.includes('Visa endast i dag'), 'dagsfiltret finns i menyn')
+assert.ok(text.includes('Visa cron-körningar'), 'cron-valet finns i menyn')
+assert.ok(text.includes('Plattformar'), 'plattformsundermenyn finns')
+assert.ok(text.includes('Alla plattformar'), 'alla-plattformar-raden finns')
 assert.ok(text.includes('Sortera'), 'sorteringsundermenyn finns')
 assert.ok(
   text.includes('Senaste först') && text.includes('Äldsta först') && text.includes('Olästa först'),
@@ -458,24 +514,43 @@ assert.ok(
   'huvudet och båda sektionsrubrikerna öppnar menyn'
 )
 
+// Plattformslistan byggs av raderna som faktiskt finns, inte av en statisk
+// katalog: Desktop, Discord och Mail här — cron först när cron hämtats.
+for (const label of ['Desktop', 'Discord', 'Mail']) {
+  assert.ok(boxByLabel(tree, label), `plattformen ${label} finns i filtret`)
+}
+
+// Standardvyn rör aldrig cron-fönstret.
+assert.ok(
+  !calls.some(call => call.kind === 'rest' && call.path.includes('sources=cron')),
+  'cron hämtas inte förrän vyn ber om det'
+)
+
+// Tre filterval + tre plattformar i var och en av de tre menyerna.
 const checkboxes = collect(tree, node => typeof node.props?.onCheckedChange === 'function')
-assert.equal(checkboxes.length, 6, 'två filterval i var och en av de tre menyerna')
-assert.equal(checkboxes[0].props.checked, false)
-assert.equal(checkboxes[1].props.checked, false)
+assert.equal(checkboxes.length, 18, 'fyra filterval och tre plattformar per meny')
+assert.equal(
+  boxByLabel(tree, 'Visa endast oläst').props.checked,
+  false,
+  'olästfiltret är av som standard'
+)
+assert.equal(boxByLabel(tree, 'Visa cron-körningar').props.checked, false, 'cron är av som standard')
+assert.equal(boxByLabel(tree, 'Discord').props.checked, true, 'plattformarna är valda som standard')
 
 // Ett val skriver vyn till lagringen och rör ingen backend.
+const unreadBox = boxByLabel(tree, 'Visa endast oläst')
 calls.length = 0
-checkboxes[0].props.onCheckedChange(true)
+unreadBox.props.onCheckedChange(true)
 assert.deepEqual(
   JSON.parse(store.get(VIEW_KEY)),
-  { onlyToday: false, onlyUnread: true, sort: 'recent' },
+  { ...VIEW_DEFAULT_JSON, onlyUnread: true },
   'filtret sparas per maskin'
 )
 assert.equal(calls.length, 0, 'filtret hämtar inget nytt')
 
 // Olästfiltret visar bara den olästa raden; huvudet visar filtrerat/total.
 const unreadTree = pane.render()
-const unreadText = renderText(unreadTree).join(' | ')
+const unreadText = flatText(unreadTree)
 assert.ok(unreadText.includes('Discord-tråd'))
 assert.ok(!unreadText.includes('Pinnad konversation'), 'läst rad filtreras bort')
 assert.ok(!unreadText.includes('Mejltråd'), 'äldre läst rad filtreras bort')
@@ -483,28 +558,89 @@ assert.ok(unreadText.includes('1/3'), 'räknaren visar filtrerat/total')
 assert.ok(unreadText.includes('Olästa'), 'chip visar aktivt filter')
 
 // Sortering: äldsta först vänder ordningen, olästa först lyfter den olästa raden.
-store.set(VIEW_KEY, JSON.stringify({ onlyToday: false, onlyUnread: false, sort: 'oldest' }))
+store.set(VIEW_KEY, JSON.stringify({ ...VIEW_DEFAULT_JSON, sort: 'oldest' }))
 assert.deepEqual(rowOrder(pane.render()), ['pinned-1', 'recent-2', 'recent-1'], 'äldsta först')
-store.set(VIEW_KEY, JSON.stringify({ onlyToday: false, onlyUnread: false, sort: 'unread' }))
+store.set(VIEW_KEY, JSON.stringify({ ...VIEW_DEFAULT_JSON, sort: 'unread' }))
 assert.deepEqual(rowOrder(pane.render()), ['pinned-1', 'recent-1', 'recent-2'], 'olästa först')
 
-// Rensa filter återställer standardvyn.
-store.set(VIEW_KEY, JSON.stringify({ onlyToday: true, onlyUnread: true, sort: 'oldest' }))
+// ── Plattformsfiltret ───────────────────────────────────────────────────────
+// En lista i vyn är en allow-list: bara de valda plattformarna visas. Här är
+// Discord bortvald, så handoff-raden försvinner medan Desktop och Mail står kvar.
+store.set(VIEW_KEY, JSON.stringify({ ...VIEW_DEFAULT_JSON, sources: ['desktop', 'email'] }))
+const platformTree = pane.render()
+const platformText = flatText(platformTree)
+assert.deepEqual(rowOrder(platformTree), ['pinned-1', 'recent-2'], 'Discord filtreras bort')
+assert.ok(!platformText.includes('Discord-tråd'), 'bortvald plattform syns inte')
+assert.ok(platformText.includes('2/3'), 'räknaren visar filtrerat/total')
+assert.ok(platformText.includes('Desktop, Mail'), 'chip visar valda plattformar')
+assert.equal(
+  boxByLabel(platformTree, 'Discord').props.checked,
+  false,
+  'bortvald plattform är okryssad'
+)
+
+// Ett kryss i en tom lista är ett riktigt undantag: hela listan materialiseras
+// minus den plattform man klickar bort.
+store.delete(VIEW_KEY)
+const untouched = pane.render()
+const discordBox = boxByLabel(untouched, 'Discord')
+calls.length = 0
+discordBox.props.onCheckedChange()
+assert.deepEqual(
+  JSON.parse(store.get(VIEW_KEY)).sources,
+  ['desktop', 'email'],
+  'från "alla" blir ett kryss ett undantag'
+)
+assert.equal(calls.length, 0, 'plattformsfiltret hämtar inget nytt')
+
+// Tillbaka igen lägger familjen sist i listan.
+boxByLabel(pane.render(), 'Discord').props.onCheckedChange()
+assert.deepEqual(JSON.parse(store.get(VIEW_KEY)).sources, ['desktop', 'email', 'discord'])
+
+// "Alla plattformar" släpper hela filtret.
+store.set(VIEW_KEY, JSON.stringify({ ...VIEW_DEFAULT_JSON, sources: ['desktop'] }))
+const allPlatforms = itemByLabel(pane.render(), 'Alla plattformar')
+assert.ok(allPlatforms, 'alla-plattformar-raden är aktiv när ett filter gäller')
+allPlatforms.props.onSelect()
+assert.equal(JSON.parse(store.get(VIEW_KEY)).sources, null, 'alla plattformar valda igen')
+
+// ── Cron ────────────────────────────────────────────────────────────────────
+// Cron är ett eget val: först då hämtas cron-fönstret (eget, mindre limit) och
+// raderna sorteras in bland de andra på senaste aktivitet.
+store.set(VIEW_KEY, JSON.stringify({ ...VIEW_DEFAULT_JSON, cron: true }))
+const cronTree = pane.render()
+const cronText = flatText(cronTree)
+assert.ok(
+  calls.some(call => call.kind === 'rest' && call.path.includes('limit=200&sources=cron')),
+  'cron hämtas i eget fönster'
+)
+assert.ok(cronText.includes('Cron-körning'), 'cron-raden renderas')
+assert.ok(boxByLabel(cronTree, 'Cron'), 'cron blir en egen plattform i filtret')
+assert.deepEqual(
+  rowOrder(cronTree),
+  ['pinned-1', 'cron-1', 'recent-1', 'recent-2'],
+  'cron-raden sorteras in på aktivitet'
+)
+assert.equal(
+  collect(cronTree, node => typeof node.props?.onCheckedChange === 'function').length,
+  21,
+  'cron lägger till en plattform i varje meny'
+)
+
+// Cron kan kombineras med plattformsfiltret: cron bortvald = inga cron-rader.
+store.set(VIEW_KEY, JSON.stringify({ ...VIEW_DEFAULT_JSON, cron: true, sources: ['discord'] }))
+assert.deepEqual(rowOrder(pane.render()), ['recent-1'], 'plattform och cron kombineras')
+
+// Rensa filter återställer standardvyn, cron inkluderat.
+store.set(
+  VIEW_KEY,
+  JSON.stringify({ cron: true, onlyToday: true, onlyUnread: true, sort: 'oldest', sources: ['discord'] })
+)
 const filteredTree = pane.render()
-const clearItem = collect(
-  filteredTree,
-  node =>
-    node.props?.disabled === false &&
-    typeof node.props?.onSelect === 'function' &&
-    renderText(node).join('').includes('Rensa filter')
-)[0]
+const clearItem = itemByLabel(filteredTree, 'Rensa filter')
 assert.ok(clearItem, 'rensa-valet är aktivt när ett filter gäller')
 clearItem.props.onSelect()
-assert.deepEqual(
-  JSON.parse(store.get(VIEW_KEY)),
-  { onlyToday: false, onlyUnread: false, sort: 'recent' },
-  'rensning återställer standardvyn'
-)
+assert.deepEqual(JSON.parse(store.get(VIEW_KEY)), VIEW_DEFAULT_JSON, 'rensning återställer standardvyn')
 store.delete(VIEW_KEY)
 
 // Flikens etikett: språkstyrd och med panelens märke.
@@ -526,6 +662,9 @@ assert.ok(english.includes('Move to project'), 'engelsk meny')
 assert.ok(english.includes('Unpin'), 'engelsk pin-etikett')
 assert.ok(english.includes('Unread only'), 'engelsk filteretikett')
 assert.ok(english.includes('Today only'), 'engelsk dagsfilteretikett')
+assert.ok(english.includes('Show cron runs'), 'engelsk cron-etikett')
+assert.ok(english.includes('Platforms'), 'engelsk plattformsmeny')
+assert.ok(english.includes('All platforms'), 'engelsk alla-plattformar-rad')
 assert.ok(english.includes('Newest first'), 'engelsk sortering')
 assert.ok(english.includes('Clear filter'), 'engelskt rensa-val')
 assert.equal(renderText(pane.data.tabTitle()).join(''), 'SessionView')

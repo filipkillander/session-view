@@ -15,6 +15,7 @@ loading (the Desktop half still registers its pane and surfaces the error).
 
 from __future__ import annotations
 
+import re
 import time
 
 from fastapi import APIRouter, HTTPException, Query
@@ -23,11 +24,18 @@ router = APIRouter()
 
 PLUGIN_ID = "all-sessions"
 
+# A source filter arrives as one query-string value so the pane can ask for a
+# single family in its own, smaller window (cron runs must not compete with
+# conversations for the 500-row page). The pattern is the sanitizer: an id is
+# what Hermes itself writes as `sessions.source`, nothing else.
+_SOURCE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,39}$")
+_SOURCE_LIMIT = 12
+
 # The route is cheap per profile but not free (one DB open per profile), and
 # several Desktop windows can poll at once. A short TTL keeps a poll storm from
 # multiplying the same scan while staying inside "recent activity" truth.
 _CACHE_TTL_SECONDS = 8.0
-_cache: dict[tuple[int, int, bool], tuple[float, dict[str, object]]] = {}
+_cache: dict[tuple[int, int, bool, tuple[str, ...]], tuple[float, dict[str, object]]] = {}
 
 # Field allow-list for the wire. The full row carries system prompts, model
 # config and usage the pane never renders; sending it over the plugin IPC on
@@ -97,8 +105,35 @@ def split_rows(rows: list[dict[str, object]]) -> dict[str, list[dict[str, object
     return {"pinned": pinned, "recents": recents}
 
 
-def _collect(limit: int, offset: int, include_cron: bool, fresh: bool = False) -> dict[str, object]:
-    key = (limit, offset, include_cron)
+def parse_sources(value: object) -> list[str] | None:
+    """Split and sanitize the comma-separated source filter.
+
+    Unknown shapes are dropped rather than rejected: the pane only forwards ids
+    it read from this same route, and a stale id must narrow the list, never
+    break it. ``None`` when nothing survives, which means "no source filter".
+    """
+    if not value:
+        return None
+
+    sources: list[str] = []
+    for part in str(value).split(","):
+        item = part.strip().lower()
+        if item and _SOURCE_PATTERN.fullmatch(item) and item not in sources:
+            sources.append(item)
+        if len(sources) >= _SOURCE_LIMIT:
+            break
+
+    return sources or None
+
+
+def _collect(
+    limit: int,
+    offset: int,
+    include_cron: bool,
+    sources: list[str] | None = None,
+    fresh: bool = False,
+) -> dict[str, object]:
+    key = (limit, offset, include_cron, tuple(sources or ()))
     cached = _cache.get(key)
     now = time.monotonic()
     if cached and cached[0] > now and not fresh:
@@ -121,8 +156,8 @@ def _collect(limit: int, offset: int, include_cron: bool, fresh: bool = False) -
             order="recent",
             profile="all",
             source=None,
-            sources=None,
-            exclude_sources=None if include_cron else "cron",
+            sources=",".join(sources) if sources else None,
+            exclude_sources=None if (sources or include_cron) else "cron",
             full=False,
         )
     except HTTPException:
@@ -163,12 +198,14 @@ def sessions(
     offset: int = Query(0, ge=0),
     include_cron: bool = False,
     fresh: bool = False,
+    sources: str | None = None,
 ) -> dict[str, object]:
     """Cross-profile session rows: pinned group first, then recent activity.
 
-    ``include_cron`` is off by default: cron runs are their own surface in the
-    sidebar and would otherwise push real conversations past the page window.
-    ``fresh`` skips the short cache — a user action (pin, refresh) may not wait
-    out the TTL.
+    ``sources`` is a comma-separated source filter (``sources=cron``). The pane
+    uses it for its own, smaller cron window so cron runs never compete with
+    conversations for the page. ``include_cron`` is off by default for the same
+    reason: cron runs are their own surface in the sidebar. ``fresh`` skips the
+    short cache — a user action (pin, refresh) may not wait out the TTL.
     """
-    return _collect(limit, offset, include_cron, fresh)
+    return _collect(limit, offset, include_cron, parse_sources(sources), fresh)

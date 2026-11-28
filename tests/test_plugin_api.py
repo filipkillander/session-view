@@ -171,6 +171,46 @@ class PluginApiTests(unittest.TestCase):
 
         self.assertIsNone(seen["exclude_sources"])
 
+    def test_sessions_route_narrows_to_requested_sources(self):
+        seen = {}
+
+        def aggregator(**kwargs):
+            seen.update(kwargs)
+
+            return {"sessions": [row("cron-1", last_active=5, source="cron")], "total": 1}
+
+        namespace = load_module(aggregator)
+        result = namespace["sessions"](limit=200, offset=0, include_cron=False, fresh=True, sources="cron")
+
+        self.assertEqual(seen["sources"], "cron")
+        self.assertIsNone(seen["exclude_sources"], "ett uttryckligt källfilter ersätter cron-undantaget")
+        self.assertEqual([item["id"] for item in result["recents"]], ["cron-1"])
+
+    def test_parse_sources_sanitizes_and_dedupes(self):
+        namespace = load_module()
+        parse = namespace["parse_sources"]
+
+        self.assertIsNone(parse(None))
+        self.assertIsNone(parse(""))
+        self.assertIsNone(parse("../evil,  ,"))
+        self.assertEqual(parse("cron, Discord ,cron"), ["cron", "discord"])
+        self.assertEqual(len(parse(",".join(f"src{i}" for i in range(40)))), 12)
+
+    def test_cache_separates_source_filters(self):
+        calls = []
+
+        def aggregator(**kwargs):
+            calls.append(kwargs.get("sources"))
+
+            return {"sessions": [], "total": 0}
+
+        namespace = load_module(aggregator)
+        namespace["sessions"](limit=10, offset=0, include_cron=False, fresh=False)
+        namespace["sessions"](limit=10, offset=0, include_cron=False, fresh=False, sources="cron")
+        namespace["sessions"](limit=10, offset=0, include_cron=False, fresh=False)
+
+        self.assertEqual(calls, [None, "cron"], "källfiltret får egen cache-rad")
+
     def test_sessions_route_reports_a_failed_aggregation(self):
         def aggregator(**kwargs):
             raise RuntimeError("db trasig")

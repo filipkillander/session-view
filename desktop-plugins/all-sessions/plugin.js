@@ -18,6 +18,11 @@
  * Fliken är `hideOnly`: ingen stängknapp. Den visas/döljs via zonens meny
  * eller den ⌘K-rad appen registrerar för varje hideOnly-flik, och kan alltid
  * tas tillbaka. Texterna följer appens språk via `ctx.i18n` (sv + en).
+ *
+ * Vyn kan filtreras på två oberoende axlar: plattformsfamilj (Discord, Mail,
+ * Terminal, Verktyg, …) och cron-körningar. Cron hämtas aldrig i samma fönster
+ * som konversationerna — de är hundratals per dygn och skulle tränga ut dem —
+ * utan i en egen liten hämtning som bara slås på när användaren ber om den.
  */
 
 import {
@@ -47,7 +52,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'all-sessions'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '0.5.0'
+const VERSION = '0.6.0'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -55,6 +60,17 @@ const QUERY_KEY = [ID, 'rows']
 
 /** Hur många rader panelen hämtar. Backendens tak är 500. */
 const ROW_LIMIT = 500
+
+/**
+ * Cron-körningar hämtas i ett eget, mindre fönster. De är hundratals per dygn
+ * i en aktiv profil; i samma 500-radsfönster som konversationerna skulle de
+ * tränga ut varje riktig tråd. Egen hämtning = listan är oförändrad tills
+ * användaren slår på cron, och då räcker 200 rader för att se vad som körts.
+ */
+const CRON_LIMIT = 200
+
+/** Svaret panelen låtsas få när cron-hämtningen är avstängd. */
+const EMPTY_PAYLOAD = { pinned: [], recents: [], errors: [], total: 0 }
 
 /** Projektlistan är profil-scopad och ändras sällan: en kort cache räcker. */
 const PROJECT_CACHE_TTL_MS = 60_000
@@ -65,7 +81,23 @@ const PROJECT_CACHE_TTL_MS = 60_000
  */
 const VIEW_KEY = 'hermes.desktop.all-sessions.view.v1'
 
-const VIEW_DEFAULT = { onlyToday: false, onlyUnread: false, sort: 'recent' }
+/**
+ * `sources: null` betyder "alla plattformar". En lista är en allow-list av
+ * plattformsfamiljer (se SOURCE_FAMILY), inte av råa käll-id:n — annars skulle
+ * Terminal bli tre kryssrutor för cli, tui och local.
+ */
+const VIEW_DEFAULT = { cron: false, onlyToday: false, onlyUnread: false, sort: 'recent', sources: null }
+
+/**
+ * Källor som betyder samma yta för användaren. Familjen behåller ett känt
+ * käll-id, så ikon, färg och etikett fungerar oförändrat.
+ */
+const SOURCE_FAMILY = {
+  gui: 'desktop',
+  local: 'cli',
+  tui: 'cli'
+}
+
 
 const PROFILE_LABELS = {
   bulk: 'Bulk',
@@ -80,9 +112,14 @@ const PROFILE_LABELS = {
 }
 
 const PLATFORM_ICONS = {
+  acp: 'code',
   api_server: 'plug',
+  a2a: 'broadcast',
+  bot_room: 'organization',
+  buzz: 'bell',
   chrome: 'globe',
   cli: 'terminal',
+  codex: 'sparkle',
   cron: 'clock',
   desktop: 'window',
   discord: 'comment-discussion',
@@ -93,6 +130,7 @@ const PLATFORM_ICONS = {
   oneshot: 'clock',
   photon: 'comment-discussion',
   slack: 'comment',
+  subagent: 'git-branch',
   telegram: 'send',
   tool: 'tools',
   tui: 'terminal',
@@ -107,9 +145,14 @@ const PLATFORM_ICONS = {
  * som betyder samma sak (cli/tui/local = Terminal) delar färg med flit.
  */
 const PLATFORM_COLORS = {
+  acp: '#a3e635',
   api_server: '#f472b6',
+  a2a: '#22d3ee',
+  bot_room: '#f0abfc',
+  buzz: '#f9a8d4',
   chrome: '#60a5fa',
   cli: '#34d399',
+  codex: '#e2e8f0',
   cron: '#a78bfa',
   desktop: '#94a3b8',
   discord: '#8b93ff',
@@ -120,6 +163,7 @@ const PLATFORM_COLORS = {
   oneshot: '#fda4af',
   photon: '#2dd4bf',
   slack: '#e879f9',
+  subagent: '#c4b5fd',
   telegram: '#37b3ea',
   tool: '#cbd5e1',
   tui: '#34d399',
@@ -134,11 +178,13 @@ const PLATFORM_COLORS = {
  */
 const MESSAGES = {
   en: {
+    allPlatforms: 'All platforms',
     archive: 'Archive',
     archiveFailed: 'Could not archive the session',
     archived: 'Session archived',
     clearFilter: 'Clear filter',
     empty: 'No sessions yet.',
+    filterCron: 'Show cron runs',
     filterHint: 'Right-click for filters and sorting',
     filterToday: 'Today only',
     filterUnread: 'Unread only',
@@ -150,6 +196,7 @@ const MESSAGES = {
     moveToProject: 'Move to project',
     moved: label => `Moved to ${label}`,
     noMatches: 'No sessions match the filter.',
+    noPlatforms: 'No platforms in the list',
     now: 'now',
     openTab: 'Open in new tab',
     openWindow: 'Open in its own window',
@@ -158,9 +205,14 @@ const MESSAGES = {
     pinned: 'Pinned',
     pinFailed: 'Could not pin the session',
     platform: {
+      acp: 'ACP',
       api_server: 'API',
+      a2a: 'A2A',
+      bot_room: 'Bot room',
+      buzz: 'Buzz',
       chrome: 'Chrome',
       cli: 'Terminal',
+      codex: 'Codex',
       cron: 'Cron',
       desktop: 'Desktop',
       discord: 'Discord',
@@ -171,6 +223,7 @@ const MESSAGES = {
       oneshot: 'Auto',
       photon: 'Photon',
       slack: 'Slack',
+      subagent: 'Subagent',
       telegram: 'Telegram',
       tool: 'Tools',
       tui: 'Terminal',
@@ -178,6 +231,8 @@ const MESSAGES = {
       webhook: 'Webhook',
       whatsapp: 'WhatsApp'
     },
+    platforms: 'Platforms',
+    platformsCount: count => `${count} platforms`,
     profilesError: count => `${count} profile(s) could not be read`,
     recents: 'Recent',
     refresh: 'Refresh',
@@ -197,11 +252,13 @@ const MESSAGES = {
     working: 'Working'
   },
   sv: {
+    allPlatforms: 'Alla plattformar',
     archive: 'Arkivera',
     archiveFailed: 'Kunde inte arkivera sessionen',
     archived: 'Sessionen arkiverad',
     clearFilter: 'Rensa filter',
     empty: 'Inga sessioner än.',
+    filterCron: 'Visa cron-körningar',
     filterHint: 'Högerklicka för filter och sortering',
     filterToday: 'Visa endast i dag',
     filterUnread: 'Visa endast oläst',
@@ -213,6 +270,7 @@ const MESSAGES = {
     moveToProject: 'Flytta till projekt',
     moved: label => `Flyttad till ${label}`,
     noMatches: 'Inga sessioner matchar filtret.',
+    noPlatforms: 'Inga plattformar i listan',
     now: 'nu',
     openTab: 'Öppna i ny flik',
     openWindow: 'Öppna i eget fönster',
@@ -221,9 +279,14 @@ const MESSAGES = {
     pinned: 'Pinnade',
     pinFailed: 'Kunde inte pinna sessionen',
     platform: {
+      acp: 'ACP',
       api_server: 'API',
+      a2a: 'A2A',
+      bot_room: 'Botrum',
+      buzz: 'Buzz',
       chrome: 'Chrome',
       cli: 'Terminal',
+      codex: 'Codex',
       cron: 'Cron',
       desktop: 'Desktop',
       discord: 'Discord',
@@ -234,6 +297,7 @@ const MESSAGES = {
       oneshot: 'Auto',
       photon: 'Photon',
       slack: 'Slack',
+      subagent: 'Underagent',
       telegram: 'Telegram',
       tool: 'Verktyg',
       tui: 'Terminal',
@@ -241,6 +305,8 @@ const MESSAGES = {
       webhook: 'Webhook',
       whatsapp: 'WhatsApp'
     },
+    platforms: 'Plattformar',
+    platformsCount: count => `${count} plattformar`,
     profilesError: count => `${count} profil(er) kunde inte läsas`,
     recents: 'Senaste',
     refresh: 'Uppdatera',
@@ -326,6 +392,16 @@ function platformColor(source) {
   return PLATFORM_COLORS[source] || null
 }
 
+/**
+ * Plattformsfamiljen en rad hör till: `tui` och `local` är Terminal, `gui` är
+ * Desktop. Filtret arbetar på familjer, så en plattform blir en kryssruta.
+ */
+function familyOf(row) {
+  const source = platformOf(row) || 'desktop'
+
+  return SOURCE_FAMILY[source] || source
+}
+
 function durableId(row) {
   return row?._lineage_root_id || row?.id || ''
 }
@@ -350,13 +426,32 @@ function readView() {
     const saved = raw ? JSON.parse(raw) : null
 
     return {
+      cron: saved?.cron === true,
       onlyToday: saved?.onlyToday === true,
       onlyUnread: saved?.onlyUnread === true,
-      sort: saved?.sort === 'oldest' || saved?.sort === 'unread' ? saved.sort : VIEW_DEFAULT.sort
+      sort: saved?.sort === 'oldest' || saved?.sort === 'unread' ? saved.sort : VIEW_DEFAULT.sort,
+      sources: Array.isArray(saved?.sources) ? uniqueSources(saved.sources) : null
     }
   } catch {
     return { ...VIEW_DEFAULT }
   }
+}
+
+/** Städar en sparad plattformslista: kända id:n, utan dubbletter, med tak. */
+function uniqueSources(list) {
+  const seen = new Set()
+  const clean = []
+
+  for (const item of list) {
+    const id = typeof item === 'string' ? item.trim().toLowerCase() : ''
+
+    if (id && !seen.has(id) && clean.length < 24) {
+      seen.add(id)
+      clean.push(id)
+    }
+  }
+
+  return clean
 }
 
 function writeView(view) {
@@ -383,11 +478,15 @@ function isToday(seconds) {
 }
 
 function isFiltering(view) {
-  return Boolean(view?.onlyToday || view?.onlyUnread)
+  return Boolean(view?.onlyToday || view?.onlyUnread || Array.isArray(view?.sources))
 }
 
 function hasCustomView(view) {
-  return isFiltering(view) || (view?.sort && view.sort !== VIEW_DEFAULT.sort)
+  return (
+    isFiltering(view) ||
+    view?.cron === true ||
+    (view?.sort && view.sort !== VIEW_DEFAULT.sort)
+  )
 }
 
 function sortRows(rows, sort) {
@@ -411,6 +510,13 @@ function sortRows(rows, sort) {
 /** Filter + sortering i en funktion så panelen och testerna delar samma regel. */
 function applyView(rows, view) {
   let visible = rows
+
+  // Plattformsfiltret är en allow-list på familjer. En tom lista är ett
+  // giltigt (och tomt) val — panelen visar då "Inga sessioner matchar filtret."
+  if (Array.isArray(view?.sources)) {
+    const allowed = new Set(view.sources)
+    visible = visible.filter(row => allowed.has(familyOf(row)))
+  }
 
   if (view?.onlyUnread) visible = visible.filter(row => row?.unread === true)
   if (view?.onlyToday) visible = visible.filter(row => isToday(row?.last_active))
@@ -522,7 +628,7 @@ function CheckMark() {
  * och på båda sektionsrubrikerna, så ett högerklick var som helst på listans
  * rubriker öppnar den. Valen sparas per maskin.
  */
-function ViewMenu({ onChange, onClear, t, view }) {
+function ViewMenu({ families, onChange, onClear, onToggleFamily, t, view }) {
   const sortItem = (id, label) =>
     jsx(
       ContextMenuItem,
@@ -542,8 +648,32 @@ function ViewMenu({ onChange, onClear, t, view }) {
       id
     )
 
+  /**
+   * Ett kryss per plattformsfamilj. Antalet till höger är hur många rader
+   * familjen bidrar med, så man ser vad ett kryss tar bort innan man klickar.
+   */
+  const familyItem = family =>
+    jsx(
+      ContextMenuCheckboxItem,
+      {
+        checked: view.sources === null || view.sources.includes(family.id),
+        onCheckedChange: () => onToggleFamily(family.id),
+        children: jsxs('span', {
+          className: 'flex w-full items-center justify-between gap-3',
+          children: [
+            jsx('span', { className: 'truncate', children: family.label }),
+            jsx('span', {
+              className: 'shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)',
+              children: String(family.count)
+            })
+          ]
+        })
+      },
+      family.id
+    )
+
   return jsxs(ContextMenuContent, {
-    className: 'w-56',
+    className: 'w-60',
     children: [
       jsx(ContextMenuCheckboxItem, {
         checked: Boolean(view.onlyUnread),
@@ -554,6 +684,48 @@ function ViewMenu({ onChange, onClear, t, view }) {
         checked: Boolean(view.onlyToday),
         onCheckedChange: value => onChange({ onlyToday: value === true }),
         children: t('filterToday')
+      }),
+      jsx(ContextMenuCheckboxItem, {
+        checked: view.cron === true,
+        onCheckedChange: value => onChange({ cron: value === true }),
+        children: t('filterCron')
+      }),
+      jsx(ContextMenuSeparator, {}),
+      jsxs(ContextMenuSub, {
+        children: [
+          jsx(ContextMenuSubTrigger, {
+            children: jsxs('span', {
+              className: 'flex items-center gap-2',
+              children: [
+                jsx(Codicon, { name: 'filter', size: '0.8125rem' }),
+                jsx('span', { children: t('platforms') })
+              ]
+            })
+          }),
+          jsx(ContextMenuSubContent, {
+            className: 'w-52',
+            children: [
+              jsx(ContextMenuItem, {
+                disabled: view.sources === null,
+                onSelect: () => onChange({ sources: null }),
+                children: jsxs('span', {
+                  className: 'flex items-center gap-1.5',
+                  children: [
+                    jsx('span', {
+                      className: 'grid w-3.5 shrink-0 place-items-center',
+                      children: view.sources === null ? jsx(CheckMark, {}) : null
+                    }),
+                    jsx('span', { children: t('allPlatforms') })
+                  ]
+                })
+              }),
+              jsx(ContextMenuSeparator, {}),
+              families.length
+                ? families.map(familyItem)
+                : jsx(ContextMenuItem, { disabled: true, children: t('noPlatforms') })
+            ]
+          })
+        ]
       }),
       jsx(ContextMenuSeparator, {}),
       jsxs(ContextMenuSub, {
@@ -593,7 +765,7 @@ function ViewMenu({ onChange, onClear, t, view }) {
   })
 }
 
-function SectionLabel({ children, count, onChange, onClear, t, view }) {
+function SectionLabel({ children, count, families, onChange, onClear, onToggleFamily, t, view }) {
   return jsxs(ContextMenu, {
     children: [
       jsx(ContextMenuTrigger, {
@@ -622,7 +794,7 @@ function SectionLabel({ children, count, onChange, onClear, t, view }) {
           ]
         })
       }),
-      jsx(ViewMenu, { onChange, onClear, t, view })
+      jsx(ViewMenu, { families, onChange, onClear, onToggleFamily, t, view })
     ]
   })
 }
@@ -835,30 +1007,75 @@ function Pane() {
     refetchOnWindowFocus: true
   })
 
+  // Cron-körningarna har en egen hämtning: de får aldrig tränga ut
+  // konversationerna ur 500-radsfönstret ovan. Den kör bara när vyn ber om
+  // cron, och fönstret är medvetet mindre (CRON_LIMIT).
+  const wantsCron = view.cron === true
+
+  const cronQuery = useQuery({
+    queryKey: [...QUERY_KEY, 'cron', bust],
+    queryFn: () =>
+      wantsCron
+        ? _ctx.rest(`/sessions?limit=${CRON_LIMIT}&sources=cron${bust ? '&fresh=1' : ''}`)
+        : Promise.resolve(EMPTY_PAYLOAD),
+    enabled: wantsCron,
+    staleTime: 10_000,
+    refetchInterval: 20_000,
+    refetchOnWindowFocus: true
+  })
+
   const data = query.data || null
   const errors = Array.isArray(data?.errors) ? data.errors : []
 
-  const rows = useMemo(() => {
-    // Backend levererar redan två grupper sorterade på last_active; slå ihop,
-    // applicera pinnade-överstyrningar (så en pinnad rad flyttar sig direkt),
-    // kör användarens filter/sortering och dela upp igen. Listan ska alltid ha
-    // pinnade överst och nyaste aktivitet överst inom varje grupp.
-    const all = [...(data?.pinned || []), ...(data?.recents || [])]
-      .filter(row => !hidden[durableId(row)])
-      .map(row => {
+  // Alla hämtade rader, utan vy-filter: pinnade överstyrningar och arkiverade
+  // rader tillämpas här, en gång. Dubbletter slås bort på rad-id, så en
+  // kronrad som även råkat ligga i huvudfönstret aldrig renderas två gånger.
+  const allRows = useMemo(() => {
+    const seen = new Set()
+    const merged = []
+
+    for (const payload of [data, wantsCron ? cronQuery.data : null]) {
+      for (const row of [...(payload?.pinned || []), ...(payload?.recents || [])]) {
+        const id = String(row?.id || '')
+
+        if (!id || seen.has(id)) continue
+        seen.add(id)
+
         const override = pendingPin[durableId(row)]
+        merged.push(typeof override === 'boolean' ? { ...row, pinned: override } : row)
+      }
+    }
 
-        return typeof override === 'boolean' ? { ...row, pinned: override } : row
-      })
+    return merged.filter(row => !hidden[durableId(row)])
+  }, [cronQuery.data, data, hidden, pendingPin, wantsCron])
 
-    const visible = applyView(all, view)
+  const rows = useMemo(() => {
+    const visible = applyView(allRows, view)
 
     return {
-      all: all.length,
+      all: allRows.length,
       pinned: visible.filter(row => row.pinned),
       recents: visible.filter(row => !row.pinned)
     }
-  }, [data, hidden, pendingPin, view])
+  }, [allRows, view])
+
+  /**
+   * Plattformarna som faktiskt finns i listan, med antal rader var. Menyn
+   * bygger sitt kryss-lista härifrån, så den kan aldrig erbjuda en plattform
+   * som inte finns — och cron dyker upp först när cron-hämtningen är på.
+   */
+  const families = useMemo(() => {
+    const counts = new Map()
+
+    for (const row of allRows) {
+      const id = familyOf(row)
+      counts.set(id, (counts.get(id) || 0) + 1)
+    }
+
+    return [...counts.entries()]
+      .map(([id, count]) => ({ count, id, label: platformLabel(id, t) }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'sv'))
+  }, [allRows, t])
 
   const open = useCallback((row, intent = 'in-place') => {
     if (!row?.id) return
@@ -883,6 +1100,26 @@ function Pane() {
   }, [])
 
   const clearView = useCallback(() => setView(VIEW_DEFAULT), [setView])
+
+  /**
+   * Ett kryss i plattformslistan. Från "alla plattformar" materialiseras hela
+   * listan minus det man klickar bort — ett enda kryss blir då ett riktigt
+   * undantag i stället för att tysta filtret. Från en egen lista läggs eller
+   * tas familjen bort som vanligt.
+   */
+  const toggleFamily = useCallback(
+    id => {
+      const current = readView()
+      const base = Array.isArray(current.sources)
+        ? current.sources
+        : families.map(family => family.id)
+
+      setView({
+        sources: base.includes(id) ? base.filter(item => item !== id) : [...base, id]
+      })
+    },
+    [families, setView]
+  )
 
   const togglePin = useCallback(
     row => {
@@ -977,16 +1214,30 @@ function Pane() {
   const total = rows.pinned.length + rows.recents.length
   const loading = query.isLoading && !data
   const filtering = isFiltering(view)
-  const filterLabel = [view.onlyUnread ? t('unread') : null, view.onlyToday ? t('today') : null]
+  const platformFilterLabel =
+    view.sources === null
+      ? null
+      : view.sources.length > 2
+        ? t('platformsCount', view.sources.length)
+        : view.sources.length
+          ? view.sources.map(id => platformLabel(id, t)).join(', ')
+          : t('noPlatforms')
+  const filterLabel = [
+    platformFilterLabel,
+    view.onlyUnread ? t('unread') : null,
+    view.onlyToday ? t('today') : null
+  ]
     .filter(Boolean)
     .join(' · ')
 
   const rowProps = {
+    families,
     onArchive: archive,
     onChange: setView,
     onClear: clearView,
     onMove: moveToProject,
     onOpen: open,
+    onToggleFamily: toggleFamily,
     onTogglePin: togglePin,
     t,
     view
@@ -1037,7 +1288,14 @@ function Pane() {
                   ]
                 })
               }),
-              jsx(ViewMenu, { onChange: setView, onClear: clearView, t, view })
+              jsx(ViewMenu, {
+                families,
+                onChange: setView,
+                onClear: clearView,
+                onToggleFamily: toggleFamily,
+                t,
+                view
+              })
             ]
           }),
           jsx('button', {
@@ -1090,8 +1348,10 @@ function Pane() {
                   jsx(SectionLabel, {
                     children: t('pinned'),
                     count: rows.pinned.length,
+                    families,
                     onChange: setView,
                     onClear: clearView,
+                    onToggleFamily: toggleFamily,
                     t,
                     view
                   }),
@@ -1105,8 +1365,10 @@ function Pane() {
                   jsx(SectionLabel, {
                     children: t('recents'),
                     count: rows.recents.length,
+                    families,
                     onChange: setView,
                     onClear: clearView,
+                    onToggleFamily: toggleFamily,
                     t,
                     view
                   }),

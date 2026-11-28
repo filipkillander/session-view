@@ -5,10 +5,35 @@ All notable changes follow Semantic Versioning.
 ## Unreleased
 
 - `scripts/install-desktop.sh --client` installerar Desktop-halvan på en
-  klientmaskin som kör Desktop mot en gateway på en annan host och därför
+  klientmaskin som kör Desktop mot en gateway på annan host och därför
   saknar lokal profilhome. Bara profilhome-kontrollen hoppas över: host,
   användare, ren `main` på exakt revision, privat remote, `verify.sh` och
   hash-återläsning gäller oförändrat.
+
+## 0.6.0 - 2026-11-28
+
+- SessionView kan filtrera listan på **plattform**: en kryssruta per
+  plattformsfamilj i vyns meny (Discord, Mail, Terminal, Verktyg, Kanban, …),
+  med antal rader per familj. Kryssen är en allow-list — allt är ikryssat som
+  standard, och att klicka bort en plattform materialiserar de övriga, så ett
+  enda klick blir ett riktigt undantag. `cli`/`tui`/`local` räknas som
+  Terminal och `gui` som Desktop, så familjen blir en kryssruta och inte tre.
+- **Cron-körningar** kan visas med egen kryssruta, avstängd som standard. Cron
+  hämtas då i ett eget, mindre fönster (200 rader) via backendens nya
+  `sources`-filter, så cron-rader aldrig konkurrerar ut konversationerna ur
+  panelens 500-radsfönster. Cron blir samtidigt en egen plattform i
+  plattformsfiltret och kan kombineras med det.
+- Plattformslistan byggs av raderna som faktiskt finns, aldrig av en statisk
+  katalog: en plattform som inte förekommer erbjuds inte, och en ny dyker upp
+  så fort den finns i listan.
+- Flera källor har fått namn, ikon och färg i noteringen: ACP, A2A, Botrum,
+  Buzz, Subagent och Codex visades tidigare som gissad titel-case-text.
+- Vyns aktiva filter syns i chipen även när det är ett plattformsfilter
+  (`Desktop, Mail` eller `3 plattformar`), och räknaren visar `visade/total`.
+- `/sessions` tar emot `sources` som ett kommaseparerat källfilter. Värdet
+  saneras mot `sessions.source`-formatet, dubbletter tas bort och taket är 12
+  källor; ett uttryckligt källfilter ersätter cron-undantaget. Källfiltret har
+  egen cache-rad, så cron-fönstret och huvudlistan aldrig delar svar.
 
 ## 0.5.0 - 2026-11-26
 

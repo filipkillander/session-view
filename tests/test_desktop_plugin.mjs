@@ -61,7 +61,8 @@ const rows = {
       pinned: false,
       unread: true,
       last_active: Date.now() / 1000 - 120,
-      is_active: true
+      is_active: true,
+      turn: 'working'
     },
     {
       id: 'recent-2',
@@ -75,11 +76,29 @@ const rows = {
       unread: false,
       last_active: Date.now() / 1000 - 7200,
       is_active: false
+    },
+    {
+      // Väntar på ett svar: gatewayns levande lista säger `waiting`, och ett
+      // kanban-kort skapat från sessionen står på Filip.
+      id: 'recent-3',
+      _lineage_root_id: null,
+      title: 'Väntande tråd',
+      preview: 'kan du välja',
+      profile: 'lumi',
+      source: 'discord',
+      handoff_platform: null,
+      pinned: false,
+      unread: true,
+      last_active: Date.now() / 1000 - 60,
+      is_active: true,
+      turn: 'working',
+      subagents: 2,
+      kanban: { open: 3, running: 0, waiting: 1 }
     }
   ],
-  total: 3,
+  total: 4,
   errors: [],
-  count: 3
+  count: 4
 }
 
 // Cron-hämtningen är en egen begäran med eget, mindre fönster. Testet svarar
@@ -114,6 +133,10 @@ const passthrough = name => function Stub(props) { return props.children }
 // flyttar värdet och renderar om, så markeringen bevisas följa fokus — inte en
 // konstant.
 let focusedSession = 'recent-1'
+
+// Den levande statusen: gatewayn säger att `recent-3` står och väntar på ett
+// svar. Testet äger kartan, så ett `waiting` kan bevisas utan en gateway.
+const liveMap = new Map([['recent-3', { lastActive: Date.now() / 1000 - 60, status: 'waiting' }]])
 
 // Minimal i18n-spegel: panelen registrerar sv + en, testet växlar språk och
 // läser upp slår upp samma dot-paths som appens translator.
@@ -216,6 +239,13 @@ const sdk = synthetic(
     })
     module.setExport('useQuery', options => {
       calls.push({ kind: 'query', queryKey: options.queryKey })
+
+      // Den levande statusen är en egen hämtning med eget svar: testet kan
+      // flytta en session till `waiting` utan att röra sessionlistan.
+      if (options.queryKey.includes('live')) {
+        return { data: liveMap, error: null, isFetching: false, isLoading: false }
+      }
+
       // Cron-frågan får sitt eget svar, så testet kan bevisa att raderna slås
       // ihop — och att de inte dyker upp när vyn inte ber om cron.
       const payload = options.queryKey.includes('cron') ? cronRows : rows
@@ -396,10 +426,27 @@ assert.ok(text.includes('Discord'), 'ursprungsplattform i noteringen')
 assert.ok(text.includes('Igor'), 'agentnamn för opinnad rad')
 assert.ok(text.includes('1h'), 'ålder i noteringen')
 assert.ok(text.includes('2m'), 'ålder i noteringen för färsk rad')
-assert.ok(text.includes('Arbetar'), 'aktiv session visar arbetar')
+assert.ok(text.includes('Arbetar'), 'en levande tur visar Arbetar')
+
+// Status: en session som väntar på svar ligger i sin egen sektion överst, med
+// en etikett som säger det med ord — inte bara en 6 px prick.
+assert.ok(text.includes('Behöver dig'), 'sektionen för väntande sessioner')
+assert.ok(text.includes('Svar krävs'), 'väntande session får en etikett')
+const attentionLabel = collect(tree, node => node.props?.className?.includes?.('text-amber-600'))
+assert.ok(attentionLabel.length >= 1, 'sektionsrubriken är varm, inte temaaccent')
+const flagged = collect(tree, node => node.props?.['data-status'] === 'waiting')
+assert.equal(flagged.length, 1, 'exakt en rad är markerad som väntande')
+assert.match(String(flagged[0].props.style?.backgroundColor), /f59e0b/, 'väntande rad är varmtonad')
+
+// Kort och underagenter räknas på radens tredje linje.
+assert.ok(text.includes('1 kort väntar'), 'kort som väntar på beslut')
+assert.ok(text.includes('2 agenter'), 'underagenter som arbetar')
 
 // Tidsangivelsen finns EN gång per rad — den högra kolumnen är borta.
 const flat = renderText(tree).join(' | ')
+// Raden visas EN gång: den flyttar till "Behöver dig" i stället för att också
+// ligga kvar i Senaste.
+assert.equal(flat.split('Väntande tråd').length - 1, 1, 'väntande rad visas en gång')
 const ageHits = flat.split('2m').length - 1
 assert.equal(ageHits, 1, 'åldern renderas bara under titeln')
 const pinnedAgeHits = flat.split('1h').length - 1
@@ -407,7 +454,7 @@ assert.equal(pinnedAgeHits, 1, 'pinnad rad visar åldern en gång')
 
 // Native statusprick per rad, keyad på radens stored-id.
 const dotIds = new Set(calls.filter(call => call.kind === 'status-dot').map(call => call.storedSessionId))
-assert.equal(dotIds.size, 3, 'en statusprick per rad')
+assert.equal(dotIds.size, 4, 'en statusprick per rad')
 assert.ok(dotIds.has('recent-1'))
 
 // Fokuserad session: exakt en rad är märkt, och det är sessionen som är öppen i
@@ -447,11 +494,12 @@ assert.equal(collect(pane.render(), node => node.props?.['aria-current'] === 'tr
 focusedSession = 'recent-1'
 
 // Plattformsikonen har en egen färg per plattform.
-const colored = collect(tree, node => typeof node.props?.style?.color === 'string').map(
-  node => node.props.style.color
-)
+const colored = collect(
+  tree,
+  node => typeof node.props?.style?.color === 'string' && String(node.props?.className).includes('size-4')
+).map(node => node.props.style.color)
 assert.ok(colored.length >= 2, 'plattformsikonerna färgas')
-assert.equal(new Set(colored).size, colored.length, 'distinkta färger per plattform')
+assert.ok(new Set(colored).size >= 3, 'plattformarna har egna färger')
 for (const color of colored) assert.match(color, /^#[0-9a-f]{6}$/i)
 
 // Radmenyn: pinna, flytta till projekt, arkivera.
@@ -471,7 +519,7 @@ const pinToggles = collect(
   tree,
   node => node.type === 'button' && /pinna/i.test(String(node.props?.['aria-label'] || ''))
 )
-assert.equal(pinToggles.length, 2, 'bara de opinnade raderna har en pin-knapp')
+assert.equal(pinToggles.length, 3, 'bara de opinnade raderna har en pin-knapp')
 assert.match(String(pinToggles[0].props['aria-label']), /^Pinna\s/, 'hover-knappen pinnar')
 
 const pinnedRowButton = collect(
@@ -488,7 +536,7 @@ assert.ok(
 // handoff-raden använder ursprungsplattformens färg.
 assert.deepEqual(
   [...colored].sort(),
-  ['#8b93ff', '#94a3b8', '#fbbf24'],
+  ['#8b93ff', '#8b93ff', '#94a3b8', '#fbbf24'],
   'en färgad plattformsikon per rad, inklusive den pinnade'
 )
 
@@ -547,8 +595,8 @@ function itemByLabel(node, label) {
 
 assert.deepEqual(
   rowOrder(tree),
-  ['pinned-1', 'recent-1', 'recent-2'],
-  'nyaste aktivitet först som standard'
+  ['recent-3', 'pinned-1', 'recent-1', 'recent-2'],
+  'väntande session överst, sedan pinnade, sedan nyaste aktivitet'
 )
 
 assert.ok(text.includes('Visa endast oläst'), 'olästfiltret finns i menyn')
@@ -579,9 +627,10 @@ assert.ok(
   'cron hämtas inte förrän vyn ber om det'
 )
 
-// Tre filterval + tre plattformar i var och en av de tre menyerna.
+// Fyra filterval + tre plattformar i var och en av de fyra menyerna (huvudet
+// och de tre sektionsrubrikerna).
 const checkboxes = collect(tree, node => typeof node.props?.onCheckedChange === 'function')
-assert.equal(checkboxes.length, 18, 'fyra filterval och tre plattformar per meny')
+assert.equal(checkboxes.length, 24, 'fyra filterval och tre plattformar per meny')
 assert.equal(
   boxByLabel(tree, 'Visa endast oläst').props.checked,
   false,
@@ -607,14 +656,22 @@ const unreadText = flatText(unreadTree)
 assert.ok(unreadText.includes('Discord-tråd'))
 assert.ok(!unreadText.includes('Pinnad konversation'), 'läst rad filtreras bort')
 assert.ok(!unreadText.includes('Mejltråd'), 'äldre läst rad filtreras bort')
-assert.ok(unreadText.includes('1/3'), 'räknaren visar filtrerat/total')
+assert.ok(unreadText.includes('2/4'), 'räknaren visar filtrerat/total')
 assert.ok(unreadText.includes('Olästa'), 'chip visar aktivt filter')
 
 // Sortering: äldsta först vänder ordningen, olästa först lyfter den olästa raden.
 store.set(VIEW_KEY, JSON.stringify({ ...VIEW_DEFAULT_JSON, sort: 'oldest' }))
-assert.deepEqual(rowOrder(pane.render()), ['pinned-1', 'recent-2', 'recent-1'], 'äldsta först')
+assert.deepEqual(
+  rowOrder(pane.render()),
+  ['recent-3', 'pinned-1', 'recent-2', 'recent-1'],
+  'äldsta först'
+)
 store.set(VIEW_KEY, JSON.stringify({ ...VIEW_DEFAULT_JSON, sort: 'unread' }))
-assert.deepEqual(rowOrder(pane.render()), ['pinned-1', 'recent-1', 'recent-2'], 'olästa först')
+assert.deepEqual(
+  rowOrder(pane.render()),
+  ['recent-3', 'pinned-1', 'recent-1', 'recent-2'],
+  'olästa först'
+)
 
 // ── Plattformsfiltret ───────────────────────────────────────────────────────
 // En lista i vyn är en allow-list: bara de valda plattformarna visas. Här är
@@ -624,7 +681,7 @@ const platformTree = pane.render()
 const platformText = flatText(platformTree)
 assert.deepEqual(rowOrder(platformTree), ['pinned-1', 'recent-2'], 'Discord filtreras bort')
 assert.ok(!platformText.includes('Discord-tråd'), 'bortvald plattform syns inte')
-assert.ok(platformText.includes('2/3'), 'räknaren visar filtrerat/total')
+assert.ok(platformText.includes('2/4'), 'räknaren visar filtrerat/total')
 assert.ok(platformText.includes('Desktop, Mail'), 'chip visar valda plattformar')
 assert.equal(
   boxByLabel(platformTree, 'Discord').props.checked,
@@ -681,18 +738,22 @@ assert.ok(cronText.includes('Cron-körning'), 'cron-raden renderas')
 assert.ok(boxByLabel(cronTree, 'Cron'), 'cron blir en egen plattform i filtret')
 assert.deepEqual(
   rowOrder(cronTree),
-  ['pinned-1', 'cron-1', 'recent-1', 'recent-2'],
+  ['recent-3', 'pinned-1', 'cron-1', 'recent-1', 'recent-2'],
   'cron-raden sorteras in på aktivitet'
 )
 assert.equal(
   collect(cronTree, node => typeof node.props?.onCheckedChange === 'function').length,
-  21,
+  28,
   'cron lägger till en plattform i varje meny'
 )
 
 // Cron kan kombineras med plattformsfiltret: cron bortvald = inga cron-rader.
 store.set(VIEW_KEY, JSON.stringify({ ...VIEW_DEFAULT_JSON, cron: true, sources: ['discord'] }))
-assert.deepEqual(rowOrder(pane.render()), ['recent-1'], 'plattform och cron kombineras')
+assert.deepEqual(
+  rowOrder(pane.render()),
+  ['recent-3', 'recent-1'],
+  'plattform och cron kombineras'
+)
 
 // Rensa filter återställer standardvyn, cron inkluderat.
 store.set(
@@ -1028,3 +1089,60 @@ assert.deepEqual(
 rowMenu.props.onOnlyPlatform(recent)
 assert.equal(JSON.parse(store.get(VIEW_KEY)).sources, null, 'samma val igen visar alla plattformar')
 store.delete(VIEW_KEY)
+
+// ── Status ─────────────────────────────────────────────────────────────────
+// Reglerna bakom etiketterna, testade direkt: det levande svaret väger
+// tyngst, turen på disk gäller alla profiler, och en tur som varit tyst i
+// appens egen watchdog-tid (5 min) kallas tyst — inte klar.
+
+const { groupRows, needsAnswer, normalizeLive, statusOf } = pluginModule.namespace.__test
+const nowMs = Date.now()
+
+const normalized = normalizeLive({
+  sessions: [{ id: 'a', session_key: 'a', status: 'waiting', last_active: 1 }]
+})
+assert.equal(normalized.size, 1, 'active_list keyas på lagrat sessions-id')
+assert.equal(normalized.get('a').status, 'waiting')
+assert.equal(normalized.get('a').lastActive, 1)
+assert.equal(normalizeLive(null).size, 0, 'inget svar är en tom karta')
+assert.equal(normalizeLive({ sessions: [{ id: 'x' }] }).size, 0, 'en rad utan status hoppas över')
+
+const fresh = { id: 's1', last_active: nowMs / 1000 - 30 }
+const quiet = { id: 's2', last_active: nowMs / 1000 - 600 }
+
+assert.equal(
+  statusOf({ ...fresh, turn: 'working' }, new Map(), nowMs),
+  'working',
+  'en hållen tur är Arbetar'
+)
+assert.equal(
+  statusOf({ ...quiet, turn: 'working' }, new Map(), nowMs),
+  'stalled',
+  'en tur utan aktivitet i fem minuter är Tyst'
+)
+assert.equal(
+  statusOf({ ...quiet, turn: 'working' }, new Map([['s2', { status: 'waiting' }]]), nowMs),
+  'waiting',
+  'ett väntande svar vinner över tystnaden'
+)
+assert.equal(statusOf({ ...fresh, turn: 'working' }, new Map([['s1', { status: 'starting' }]]), nowMs), 'working')
+assert.equal(statusOf(fresh, new Map(), nowMs), null, 'en rad utan tur har ingen etikett')
+
+assert.equal(needsAnswer({ kanban: { waiting: 2 } }, null), true, 'ett kort som väntar räcker')
+assert.equal(needsAnswer({ kanban: { open: 3 } }, 'working'), false, 'öppna kort utan beslut väntar inte')
+assert.equal(needsAnswer({}, 'waiting'), true)
+
+const grouped = groupRows(
+  [
+    { id: 'v', last_active: nowMs / 1000 - 10, kanban: { waiting: 1 } },
+    { id: 'p', last_active: nowMs / 1000 - 20, pinned: true },
+    { id: 'r', last_active: nowMs / 1000 - 30 }
+  ],
+  { ...VIEW_DEFAULT_JSON },
+  new Map()
+)
+assert.equal(grouped.attention.map(item => item.row.id).join(','), 'v', 'Behöver dig tar över raden även när den är pinnad')
+assert.equal(grouped.pinned.map(item => item.row.id).join(','), 'p')
+assert.equal(grouped.recents.map(item => item.row.id).join(','), 'r')
+assert.equal(grouped.total, 3)
+assert.equal(grouped.all, 3)

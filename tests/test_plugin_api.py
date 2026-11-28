@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import sqlite3
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "dashboard" / "plugin_api.py"
+ENRICH_PATH = MODULE_PATH.with_name("enrich.py")
 
 
 class HTTPException(Exception):
@@ -258,6 +261,202 @@ class PluginApiTests(unittest.TestCase):
             namespace["sessions"](limit=10, offset=0, include_cron=False, fresh=True)
 
         self.assertEqual(caught.exception.status_code, 503)
+
+
+def load_enrich():
+    """The sibling enrichment module, loaded the way it is under the dashboard."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("all_sessions_enrich_test", ENRICH_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    return module
+
+
+class EnrichTests(unittest.TestCase):
+    """The disk context behind the row badges: leases, subagents, kanban cards.
+
+    Each source is optional, so the shape a row gets when nothing answers is a
+    contract too: the pane must never have to guess what a missing value means.
+    """
+
+    def setUp(self):
+        self.stack = tempfile.TemporaryDirectory()
+        self.addCleanup(self.stack.cleanup)
+        self.root = Path(self.stack.name)
+        self.enrich = load_enrich()
+
+    def store(self, name="state", *, leases=(), subagents=()):
+        path = self.root / f"{name}.db"
+        conn = sqlite3.connect(path)
+        conn.execute(
+            "CREATE TABLE session_turn_leases (conversation_id TEXT, holder TEXT, acquired_at REAL, expires_at REAL)"
+        )
+        conn.execute(
+            "CREATE TABLE sessions (id TEXT, source TEXT, parent_session_id TEXT,"
+            " ended_at REAL, last_activity_at REAL, started_at REAL)"
+        )
+        for conversation, expires in leases:
+            conn.execute(
+                "INSERT INTO session_turn_leases VALUES (?, 'pid=1:turn=1', 0, ?)", (conversation, expires)
+            )
+        for session, parent, ended, activity in subagents:
+            conn.execute(
+                "INSERT INTO sessions VALUES (?, 'subagent', ?, ?, ?, 0)", (session, parent, ended, activity)
+            )
+        conn.commit()
+        conn.close()
+
+        return path
+
+    def board(self, name, tasks):
+        path = self.root / f"{name}.db"
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE tasks (id TEXT, status TEXT, block_kind TEXT, session_id TEXT)")
+        for task_id, status, kind, session in tasks:
+            conn.execute("INSERT INTO tasks VALUES (?, ?, ?, ?)", (task_id, status, kind, session))
+        conn.commit()
+        conn.close()
+
+        return path
+
+    def test_a_live_lease_marks_the_turn_working(self):
+        now = 1000.0
+        store = self.store(leases=[("sess-a", now + 60)])
+
+        rows = [{"id": "sess-a", "profile": "lumi", "last_active": now - 20}]
+        self.enrich.apply_context(rows, db_paths={"lumi": store}, board_paths=[], now=now)
+
+        self.assertEqual(rows[0]["turn"], "working")
+
+    def test_a_quiet_lease_is_stalled_not_finished(self):
+        now = 1000.0
+        store = self.store(leases=[("sess-a", now + 60)])
+
+        rows = [{"id": "sess-a", "profile": "lumi", "last_active": now - self.enrich.STALL_SECONDS - 1}]
+        self.enrich.apply_context(rows, db_paths={"lumi": store}, board_paths=[], now=now)
+
+        self.assertEqual(rows[0]["turn"], "stalled")
+
+    def test_an_expired_lease_is_not_a_turn(self):
+        now = 1000.0
+        store = self.store(leases=[("sess-a", now - 1)])
+
+        rows = [{"id": "sess-a", "profile": "lumi", "last_active": now - 10}]
+        self.enrich.apply_context(rows, db_paths={"lumi": store}, board_paths=[], now=now)
+
+        self.assertIsNone(rows[0]["turn"])
+
+    def test_a_lease_is_matched_on_the_lineage_root(self):
+        now = 1000.0
+        store = self.store(leases=[("root-1", now + 60)])
+
+        rows = [
+            {"id": "tip-1", "profile": "lumi", "last_active": now - 5, "_lineage_root_id": "root-1"}
+        ]
+        self.enrich.apply_context(rows, db_paths={"lumi": store}, board_paths=[], now=now)
+
+        self.assertEqual(rows[0]["turn"], "working")
+
+    def test_working_subagents_are_counted_per_parent(self):
+        now = 1000.0
+        store = self.store(
+            subagents=[
+                ("kid-1", "parent-1", None, now - 30),
+                ("kid-2", "parent-1", None, now - 10),
+                ("kid-3", "parent-2", None, now - 5),
+                ("gammal", "parent-2", None, now - 10_000),
+                ("klar", "parent-1", now - 5, now - 5),
+            ]
+        )
+
+        rows = [
+            {"id": "parent-1", "profile": "lumi", "last_active": now - 5},
+            {"id": "parent-2", "profile": "lumi", "last_active": now - 5},
+            {"id": "utan", "profile": "lumi", "last_active": now - 5},
+        ]
+        self.enrich.apply_context(rows, db_paths={"lumi": store}, board_paths=[], now=now)
+
+        self.assertEqual(rows[0]["subagents"], 2)
+        self.assertEqual(rows[1]["subagents"], 1, "en gammal eller avslutad underagent räknas inte")
+        self.assertEqual(rows[2]["subagents"], 0)
+
+    def test_open_cards_are_counted_and_split_by_state(self):
+        now = 1000.0
+        board_a = self.board(
+            "lumi",
+            [
+                ("t1", "running", None, "sess-a"),
+                ("t2", "blocked", "needs_input", "sess-a"),
+                ("t3", "done", None, "sess-a"),
+                ("t4", "archived", None, "sess-a"),
+                ("t5", "todo", None, "sess-b"),
+            ],
+        )
+        board_b = self.board("kmros-chat", [("t6", "triage", "needs_input", "sess-a")])
+
+        rows = [
+            {"id": "sess-a", "profile": "lumi", "last_active": now},
+            {"id": "sess-b", "profile": "lumi", "last_active": now},
+            {"id": "sess-c", "profile": "lumi", "last_active": now},
+        ]
+        self.enrich.apply_context(rows, db_paths={}, board_paths=[board_a, board_b], now=now)
+
+        self.assertEqual(rows[0]["kanban"], {"open": 3, "running": 1, "waiting": 2})
+        self.assertEqual(rows[1]["kanban"], {"open": 1, "running": 0, "waiting": 0})
+        self.assertEqual(rows[2]["kanban"], {"open": 0, "running": 0, "waiting": 0})
+
+    def test_every_row_gets_the_same_shape_without_context(self):
+        now = 1000.0
+        rows = [{"id": "sess-a", "profile": "igor", "last_active": now}]
+
+        self.enrich.apply_context(rows, db_paths={}, board_paths=[], now=now)
+
+        self.assertIsNone(rows[0]["turn"])
+        self.assertEqual(rows[0]["subagents"], 0)
+        self.assertEqual(rows[0]["kanban"], {"open": 0, "running": 0, "waiting": 0})
+
+    def test_a_missing_or_corrupt_store_is_skipped(self):
+        now = 1000.0
+        broken = self.root / "trasig.db"
+        broken.write_text("inte en databas", encoding="utf-8")
+
+        rows = [{"id": "sess-a", "profile": "lumi", "last_active": now}]
+        self.enrich.apply_context(
+            rows, db_paths={"lumi": broken, "igor": self.root / "saknas.db"}, board_paths=[broken], now=now
+        )
+
+        self.assertIsNone(rows[0]["turn"])
+        self.assertEqual(rows[0]["kanban"]["open"], 0)
+
+    def test_enrich_never_raises_when_discovery_fails(self):
+        now = 1000.0
+        rows = [{"id": "sess-a", "profile": "lumi", "last_active": now}]
+
+        original = self.enrich.discover
+        self.enrich.discover = lambda: (_ for _ in ()).throw(RuntimeError("ingen runtime"))
+        self.addCleanup(setattr, self.enrich, "discover", original)
+
+        self.enrich.enrich(rows, now=now)  # får inte kasta
+
+        self.assertIn("kanban", rows[0])
+        self.assertIsNone(rows[0]["turn"])
+
+    def test_the_route_carries_the_context_fields(self):
+        def aggregator(**kwargs):
+            return {"sessions": [row("a", last_active=5)], "total": 1}
+
+        namespace = load_module(aggregator)
+        namespace["_enrichment"] = lambda: types.SimpleNamespace(
+            enrich=lambda rows: [item.update({"turn": "working", "subagents": 0, "kanban": {"open": 1, "running": 0, "waiting": 0}}) for item in rows]
+        )
+
+        result = namespace["sessions"](limit=10, offset=0, include_cron=False, fresh=True)
+        item = result["recents"][0]
+
+        self.assertEqual(item["turn"], "working")
+        self.assertEqual(item["kanban"]["open"], 1)
 
 
 if __name__ == "__main__":

@@ -15,14 +15,48 @@ loading (the Desktop half still registers its pane and surfaces the error).
 
 from __future__ import annotations
 
+import importlib.util
 import re
+import sys
 import time
+from pathlib import Path
+from types import ModuleType
 
 from fastapi import APIRouter, HTTPException, Query
 
 router = APIRouter()
 
 PLUGIN_ID = "all-sessions"
+
+# The dashboard loads this file as a standalone module (not a package), so a
+# sibling module is loaded by path. One name per module keeps a reload from
+# stacking copies in sys.modules.
+_ENRICH_MODULE = "hermes_dashboard_plugin_all_sessions_enrich"
+
+
+def _enrichment() -> ModuleType | None:
+    """The sibling ``enrich`` module, or None when this build has no such file."""
+    module = sys.modules.get(_ENRICH_MODULE)
+    if module is not None:
+        return module
+
+    path = Path(__file__).resolve().with_name("enrich.py")
+    if not path.exists():
+        return None
+
+    spec = importlib.util.spec_from_file_location(_ENRICH_MODULE, path)
+    if spec is None or spec.loader is None:
+        return None
+
+    loaded = importlib.util.module_from_spec(spec)
+    sys.modules[_ENRICH_MODULE] = loaded
+    try:
+        spec.loader.exec_module(loaded)
+    except Exception:
+        sys.modules.pop(_ENRICH_MODULE, None)
+        raise
+
+    return loaded
 
 # A source filter arrives as one query-string value so the pane can ask for a
 # single family in its own, smaller window (cron runs must not compete with
@@ -170,6 +204,16 @@ def _collect(
         ) from error
 
     rows = [project_row(row) for row in (payload.get("sessions") or []) if isinstance(row, dict)]
+
+    # Live context (turn lease, subagents, open kanban cards) is read from disk,
+    # best-effort: nothing here may take the session list down with it.
+    try:
+        enrichment = _enrichment()
+        if enrichment is not None:
+            enrichment.enrich(rows)
+    except Exception:
+        pass
+
     grouped = split_rows(rows)
     result: dict[str, object] = {
         "pinned": grouped["pinned"],

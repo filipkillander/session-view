@@ -4,6 +4,28 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.9.0 - 2026-11-28
+
+- **Sessioner som behöver dig hamnar överst**: en session som väntar på ett svar
+  eller beslut, eller som har ett kanban-kort som står på dig, flyttas till en
+  egen sektion `Behöver dig` ovanför de pinnade. Raden får en varm botten och en
+  etikett med ordet `Svar krävs` — inte bara statuspricken — och tooltipen säger
+  varför. En rad visas alltid en gång: sektionen tar över raden i stället för att
+  duplicera den.
+- **Arbetar och Tyst syns på raden**: en session som håller en tur visar
+  `Arbetar` med en snurra; en tur som varit tyst i fem minuter visar `Tyst 12m`
+  i stället för att se ut som att den jobbar. Status kommer från gatewayns
+  levande `session.active_list` och faller tillbaka på turens lease på disk, så
+  den gäller alla profiler och inte bara det här fönstret.
+- **Kort och underagenter räknas**: radens tredje linje visar `4 kort` (gul när
+  något av dem väntar på beslut) och `2 agenter` när underagenter arbetar åt
+  sessionen. Raden blir bara högre när det finns något att räkna.
+- Backend berikar varje rad med `turn`, `subagents` och `kanban`
+  (`open`/`running`/`waiting`) i `dashboard/enrich.py`: leases och
+  underagentsträd läses ur profilens `state.db`, kort ur alla kanban-brädor.
+  500 rader kostar cirka 25 ms, och varje källa är frivillig — saknas den får
+  raden en definierad tom form i stället för ett halvfyllt fält.
+
 ## 0.8.0 - 2026-11-28
 
 - **Fokuserad session markeras i listan**: den session som är öppen i det här

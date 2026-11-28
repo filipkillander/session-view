@@ -6,18 +6,22 @@
 
 <p align="center">
   One flat session list in the Hermes Desktop sidebar: every agent, every
-  platform, one list. Pinnade överst, senaste aktivitet därnäst.
+  platform, one list. Den som behöver dig överst, sedan pinnade, sedan senaste
+  aktivitet.
 </p>
 
 **English.** The Hermes sidebar splits conversations by project, by messaging
-platform and by gateway profile. This pane removes the split: pinned sessions
-first, then everything else by last activity, with a live status dot, a colour
-per platform, and a right-click menu for pin, move-to-project and archive.
+platform and by gateway profile. This pane removes the split: sessions that need
+you first, then pinned, then everything else by last activity — with a word for
+what each row is doing (`Needs you`, `Working`, `Quiet 12m`), counts for open
+kanban cards and running subagents, a colour per platform, and a right-click menu
+for pin, move-to-project and archive.
 The UI follows the app's language (Swedish and English ship in the plugin).
 
-**Svenska.** En platt sessionlista i Hermes Desktop-sidomenyn: pinnade
-sessioner överst, sedan alla andra sorterade på senaste aktivitet, med
-agent + plattform + ålder under titeln. Panelen skriver bara genom appens egna
+**Svenska.** En platt sessionlista i Hermes Desktop-sidomenyn: sessioner som
+väntar på dig överst, sedan pinnade, sedan alla andra sorterade på senaste
+aktivitet, med agent + plattform + ålder under titeln och etiketter för
+`Svar krävs`, `Arbetar`, `Tyst 12m`, `4 kort` och `2 agenter`. Panelen skriver bara genom appens egna
 dörrar (pin-store, `session.archive`, `session.workspace.move`).
 
 ## Öppna panelen
@@ -43,6 +47,11 @@ en sparad stängning och en sparad döljning innan panelen adopteras igen.
   `sources=<id[,id]>` begränsar svaret till de källorna; panelen använder det för
   sitt eget cron-fönster. `min_messages=0` tar även med sessioner utan
   meddelanden, vilket städningen behöver för att räkna tomma trådar.
+- Varje rad berikas med `turn` (`working`/`stalled`/`null`), `subagents` och
+  `kanban` (`open`/`running`/`waiting`) i `dashboard/enrich.py`: turens lease och
+  underagentsträdet läses ur profilens `state.db`, korten ur alla
+  kanban-brädor. 500 rader kostar cirka 25 ms. Källorna är frivilliga — saknas
+  en får raden en definierad tom form, aldrig ett halvt fält.
 - Panelen skriver pin/unpin via `host.sessions.pin` (samma store som radens
   ⇧-klick), samt arkivering och projektflytt via gateway-RPC:erna
   `session.archive` respektive `session.workspace.move` — samma anrop som
@@ -53,16 +62,26 @@ för sig.
 
 ## Beteende
 
-- Pinnade sessioner först (även pinnade som ligger utanför sidomenyns fönster).
-- Därefter alla andra, nyaste aktivitet överst.
+- **Behöver dig** först: sessioner som väntar på ett svar eller beslut, eller
+  som har ett kanban-kort som står på dig. Sektionen tar över raden — en rad
+  visas alltid en gång, även om den också är pinnad.
+- Sedan pinnade (även pinnade som ligger utanför sidomenyns fönster), därefter
+  alla andra med nyaste aktivitet överst.
 - Raden inleds med appens egen statusprick (`SessionStatusDot`): arbetar,
   tystnad, väntar på dig, klar-osedd eller inaktiv — samma prick som sidomenyns
   sessioner.
 - Plattformsikonen är cirka 15 % större och har en egen färg per plattformsfamilj (Discord, Telegram,
   Mail, Cron, Terminal, Desktop, Web, …).
 - Under titeln står noteringen `Agent · Plattform · Ålder` (`Lumi · Discord ·
-  2h`). En aktiv session får `· Arbetar` sist. Det är radens enda tidsangivelse.
-  Handoff-sessioner visar ursprungsplattformen.
+  2h`). Det är radens enda tidsangivelse. Handoff-sessioner visar
+  ursprungsplattformen.
+- Radens etikett säger vad sessionen gör, inte bara vilken färg pricken har:
+  `Svar krävs` (fylld, varm — det enda som kräver dig), `Arbetar` med snurra,
+  eller `Tyst 12m` när en tur varit stilla i fem minuter. Statusen kommer från
+  gatewayns `session.active_list` och faller tillbaka på turens lease på disk.
+- Tredje linjen räknar det som pågår: `4 kort` (gul när något av korten väntar
+  på beslut) och `2 agenter` för underagenter som arbetar åt sessionen. Inget
+  att räkna, ingen extra rad.
 - Klick öppnar sessionen och soft-swappar till dess profil vid behov.
   Cmd/Ctrl-klick öppnar i en ny flik. Radmenyn har **Öppna i ny flik** och
   **Öppna i eget fönster**.
@@ -77,7 +96,8 @@ för sig.
   tillbaka den. **Visa bara** filtrerar listan till radens plattformsfamilj;
   samma val igen släpper filtret.
 - Panelen pollar bara medan fliken är synlig (20 s), och hämtar om direkt när
-  den blir synlig igen.
+  den blir synlig igen. Den levande statusen har en egen, snabbare hämtning
+  (5 s) så att en fråga syns inom några sekunder.
 - Cron-körningar är undantagna som standard (`include_cron=0`) eftersom de har
   en egen yta i sidomenyn. Krysset **Visa cron-körningar** hämtar dem i ett eget
   fönster (`sources=cron`, 200 rader) i stället för att fylla 500-radsfönstret.

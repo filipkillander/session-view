@@ -23,6 +23,13 @@
  * Terminal, Verktyg, …) och cron-körningar. Cron hämtas aldrig i samma fönster
  * som konversationerna — de är hundratals per dygn och skulle tränga ut dem —
  * utan i en egen liten hämtning som bara slås på när användaren ber om den.
+ *
+ * Varje rad visar vad sessionen GÖR, inte bara när den rördes: en levande tur
+ * (`session.active_list` för den egna gatewayn, och turens lease på disk för
+ * alla profiler) blir `Arbetar`, en tyst tur blir `Tyst 4m`, och ett öppet
+ * blockerspår blir `Svar krävs`. Kort och underagenter som hör till sessionen
+ * räknas på rad 3. Sessioner som väntar på ett svar ligger i en egen sektion
+ * överst ("Behöver dig") i stället för att drunkna i Senaste.
  */
 
 import {
@@ -83,6 +90,20 @@ const CLEANUP_MAX_PAGES = 12
 
 /** Projektlistan är profil-scopad och ändras sällan: en kort cache räcker. */
 const PROJECT_CACHE_TTL_MS = 60_000
+
+/**
+ * Sessionsstatus. `session.active_list` är gatewayns egen sanning om vilka
+ * turer som lever just nu (den svarar `waiting` när ett kort väntar på ett
+ * svar). Den pollas oftare än listan eftersom en fråga som väntar på Filip
+ * ska synas inom några sekunder, inte efter en halv minut.
+ */
+const LIVE_POLL_MS = 8_000
+
+/** Appens egen tystnadströskel (`SESSION_WATCHDOG_TIMEOUT_MS`): 5 minuter. */
+const STALL_SECONDS = 300
+
+/** Svaret panelen låtsas få när den levande hämtningen inte kan köras. */
+const EMPTY_LIVE = new Map()
 
 /**
  * Listans vy-inställningar (filter + sortering) sparas per maskin, precis som
@@ -191,6 +212,8 @@ const MESSAGES = {
     archive: 'Archive',
     archiveFailed: 'Could not archive the session',
     archived: 'Session archived',
+    attention: 'Needs you',
+    attentionHint: 'Waiting for your answer or decision',
     clearFilter: 'Clear filter',
     cleanupArchive: 'Archive',
     cleanupCancel: 'Cancel',
@@ -216,6 +239,8 @@ const MESSAGES = {
     filterHint: 'Right-click for filters and sorting',
     filterToday: 'Today only',
     filterUnread: 'Unread only',
+    flagAnswer: 'Answer needed',
+    flagQuiet: age => `Quiet ${age}`,
     focusedHint: 'The session open in this window',
     loadError: 'Could not read the sessions',
     moveBusy: 'This session is working right now. Move it when it finishes.',
@@ -267,10 +292,13 @@ const MESSAGES = {
     recents: 'Recent',
     refresh: 'Refresh',
     refreshLabel: 'Refresh the list',
+    kanbanCards: count => `${count} card${count === 1 ? '' : 's'}`,
+    kanbanWaiting: count => `${count} card${count === 1 ? '' : 's'} waiting on you`,
     sort: 'Sort',
     sortOldest: 'Oldest first',
     sortRecent: 'Newest first',
     sortUnread: 'Unread first',
+    subagents: count => `${count} agent${count === 1 ? '' : 's'}`,
     tab: 'SessionView',
     title: 'SessionView',
     today: 'Today',
@@ -289,6 +317,8 @@ const MESSAGES = {
     archive: 'Arkivera',
     archiveFailed: 'Kunde inte arkivera sessionen',
     archived: 'Sessionen arkiverad',
+    attention: 'Behöver dig',
+    attentionHint: 'Väntar på ditt svar eller beslut',
     clearFilter: 'Rensa filter',
     cleanupArchive: 'Arkivera',
     cleanupCancel: 'Avbryt',
@@ -314,6 +344,8 @@ const MESSAGES = {
     filterHint: 'Högerklicka för filter och sortering',
     filterToday: 'Visa endast i dag',
     filterUnread: 'Visa endast oläst',
+    flagAnswer: 'Svar krävs',
+    flagQuiet: age => `Tyst ${age}`,
     focusedHint: 'Sessionen du har öppen i fönstret',
     loadError: 'Kunde inte läsa sessionerna',
     moveBusy: 'Sessionen arbetar just nu. Flytta den när den är klar.',
@@ -365,10 +397,13 @@ const MESSAGES = {
     recents: 'Senaste',
     refresh: 'Uppdatera',
     refreshLabel: 'Uppdatera listan',
+    kanbanCards: count => `${count} kort`,
+    kanbanWaiting: count => `${count} kort väntar`,
     sort: 'Sortera',
     sortOldest: 'Äldsta först',
     sortRecent: 'Senaste först',
     sortUnread: 'Olästa först',
+    subagents: count => `${count} ${count === 1 ? 'agent' : 'agenter'}`,
     tab: 'SessionView',
     title: 'SessionView',
     today: 'I dag',
@@ -525,13 +560,86 @@ function isFocusedRow(row, focusedId) {
 
 /** "Lumi · Discord · 2h" — agenten, plattformen och senaste aktivitet. */
 function noteFor(row, t) {
-  const bits = [
+  return [
     profileLabel(row?.profile),
     platformLabel(platformOf(row), t),
     formatAge(row?.last_active, t('now'))
-  ]
-  if (row?.is_active) bits.push(t('working'))
-  return bits.join(' · ')
+  ].join(' · ')
+}
+
+// ── status: vad sessionen gör just nu ──────────────────────────────────────
+
+/**
+ * `session.active_list` → Map<lagrat sessions-id, {lastActive, status}>.
+ * Gatewayn svarar bara för de turer som lever i den här processen, så ett tomt
+ * svar är normalt: resten av listan faller då tillbaka på turens lease på disk.
+ */
+function normalizeLive(payload) {
+  const map = new Map()
+  const sessions = Array.isArray(payload?.sessions) ? payload.sessions : []
+
+  for (const item of sessions) {
+    const id = String(item?.session_key || item?.id || '').trim()
+    const status = typeof item?.status === 'string' ? item.status : ''
+    if (!id || !status) continue
+
+    map.set(id, { lastActive: Number(item?.last_active || 0), status })
+  }
+
+  return map
+}
+
+/** Sekunder sedan radens senaste aktivitet. */
+function ageSeconds(row, nowMs = Date.now()) {
+  const stamp = Number(row?.last_active || 0)
+  if (!Number.isFinite(stamp) || stamp <= 0) return 0
+
+  return Math.max(0, nowMs / 1000 - stamp)
+}
+
+/**
+ * Radens tillstånd: `waiting`, `working`, `stalled` eller null.
+ *
+ * Ordningen är medveten. Det levande svaret väger tyngst — bara det vet att ett
+ * kort står och väntar på ett svar. Annars gäller turens lease (som backend
+ * läser för ALLA profiler, inte bara den här gatewayn). Sist: en tur som varit
+ * tyst i fem minuter kallas tyst, samma ord som appens egen prick använder.
+ */
+function statusOf(row, live, nowMs = Date.now()) {
+  const id = String(row?.id || '')
+  const hit = live?.get?.(id) || live?.get?.(durableId(row)) || null
+
+  let status = hit?.status === 'starting' ? 'working' : hit?.status || row?.turn || null
+  if (status !== 'waiting' && status !== 'working' && status !== 'stalled') status = null
+
+  if (status === 'working' && ageSeconds(row, nowMs) >= STALL_SECONDS) status = 'stalled'
+
+  return status
+}
+
+/** Sessionen behöver ett svar: en blockerad fråga, eller ett kort som väntar. */
+function needsAnswer(row, status) {
+  return status === 'waiting' || Number(row?.kanban?.waiting || 0) > 0
+}
+
+/**
+ * Raderna i sina tre sektioner. "Behöver dig" ligger överst och tar över raden
+ * även om den är pinnad — en fråga som väntar är viktigare än pin-ordningen,
+ * och att visa samma rad två gånger vore att ljuga om hur många som väntar.
+ */
+function groupRows(rows, view, live) {
+  const decorated = applyView(rows, view).map(row => ({ row, status: statusOf(row, live) }))
+  const attention = []
+  const pinned = []
+  const recents = []
+
+  for (const item of decorated) {
+    if (needsAnswer(item.row, item.status)) attention.push(item)
+    else if (item.row.pinned) pinned.push(item)
+    else recents.push(item)
+  }
+
+  return { all: rows.length, attention, pinned, recents, total: decorated.length }
 }
 
 // ── vy: filter och sortering ───────────────────────────────────────────────
@@ -1017,7 +1125,11 @@ function ViewMenu({ families, onChange, onCleanup, onClear, onToggleFamily, t, v
   })
 }
 
-function SectionLabel({ children, count, families, onChange, onCleanup, onClear, onToggleFamily, t, view }) {
+function SectionLabel({ children, count, families, onChange, onCleanup, onClear, onToggleFamily, t, tone, view }) {
+  // "Behöver dig" bär samma varma färg som radens etikett; övriga sektioner
+  // använder temaaccenten som appens egna sektionsrubriker.
+  const attention = tone === 'attention'
+
   return jsxs(ContextMenu, {
     children: [
       jsx(ContextMenuTrigger, {
@@ -1025,21 +1137,23 @@ function SectionLabel({ children, count, families, onChange, onCleanup, onClear,
         children: jsxs('div', {
           className:
             'flex shrink-0 cursor-default items-center gap-1.5 rounded-[4px] px-2 pb-1 pt-3 leading-none hover:bg-(--ui-control-hover-background)',
-          title: t('filterHint'),
+          title: attention ? t('attentionHint') : t('filterHint'),
           children: [
             jsx('span', {
               'aria-hidden': 'true',
-              className: 'inline-block size-2 shrink-0 rounded-[1px] bg-(--theme-primary)'
+              className: `inline-block size-2 shrink-0 rounded-[1px] ${attention ? 'bg-amber-500' : 'bg-(--theme-primary)'}`
             }),
             jsx('span', {
-              className:
-                'min-w-0 truncate text-[0.64rem] font-semibold uppercase tracking-[0.16em] text-(--theme-primary)',
+              className: `min-w-0 truncate text-[0.64rem] font-semibold uppercase tracking-[0.16em] ${
+                attention ? 'text-amber-600 dark:text-amber-400' : 'text-(--theme-primary)'
+              }`,
               children
             }),
             typeof count === 'number'
               ? jsx('span', {
-                  className:
-                    'shrink-0 text-[0.6875rem] font-medium text-(--ui-text-quaternary)',
+                  className: `shrink-0 text-[0.6875rem] font-medium ${
+                    attention ? 'text-amber-600 dark:text-amber-400' : 'text-(--ui-text-quaternary)'
+                  }`,
                   children: String(count)
                 })
               : null
@@ -1165,7 +1279,109 @@ function SessionMenu({ onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, o
   })
 }
 
-function SessionRow({ focusedId, onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, row, t, view }) {
+/**
+ * Radens tillstånd som en etikett. Pricken i listen är 6 px och säger samma sak
+ * för den som redan kan färgspråket; den här etiketten säger det med ord, och
+ * bara `Svar krävs` får en fylld, varm färg — det är det enda som kräver Filip.
+ */
+function StatusFlag({ row, status, t }) {
+  if (status === 'waiting') {
+    return jsx('span', {
+      className:
+        'shrink-0 rounded-full bg-amber-500 px-1.5 py-[1px] text-[0.5625rem] font-semibold leading-[1.5] text-amber-950',
+      children: t('flagAnswer')
+    })
+  }
+
+  if (status === 'working') {
+    return jsxs('span', {
+      className: 'flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-[1px] text-[0.5625rem] font-medium leading-[1.5]',
+      // Temats accent, blandad med genomskinlighet, så etiketten följer valt
+      // tema i stället för att låsa en färg som krockar med det.
+      style: {
+        backgroundColor: 'color-mix(in srgb, var(--theme-primary) 18%, transparent)',
+        color: 'var(--theme-primary)'
+      },
+      children: [
+        jsx('span', {
+          'aria-hidden': 'true',
+          className: 'grid shrink-0 place-items-center animate-spin',
+          children: jsx(Codicon, { name: 'loading', size: '0.5rem' })
+        }),
+        jsx('span', { children: t('working') })
+      ]
+    })
+  }
+
+  if (status === 'stalled') {
+    return jsx('span', {
+      className:
+        'shrink-0 rounded-full border border-(--ui-stroke-secondary) px-1.5 py-[1px] text-[0.5625rem] font-medium leading-[1.5] text-(--ui-text-tertiary)',
+      children: t('flagQuiet', formatAge(row?.last_active, t('now')))
+    })
+  }
+
+  return null
+}
+
+/** En räknare på radens tredje linje: kort eller underagenter. */
+function CountFlag({ icon, label, title, tone }) {
+  return jsxs('span', {
+    title,
+    className: `flex shrink-0 items-center gap-0.5 rounded-full border px-1 py-[1px] text-[0.5625rem] leading-[1.5] ${
+      tone || 'border-(--ui-stroke-secondary) text-(--ui-text-quaternary)'
+    }`,
+    children: [
+      jsx(Codicon, { name: icon, size: '0.5rem' }),
+      jsx('span', { children: label })
+    ]
+  })
+}
+
+/**
+ * Radens kopplingar: öppna kanban-kort som skapades från sessionen, och
+ * underagenter som fortfarande arbetar åt den. Raden blir bara högre när det
+ * faktiskt finns något att räkna.
+ */
+function RowCounts({ row, t }) {
+  const cards = Number(row?.kanban?.open || 0)
+  const waiting = Number(row?.kanban?.waiting || 0)
+  const agents = Number(row?.subagents || 0)
+
+  if (!cards && !agents) return null
+
+  return jsxs('span', {
+    className: 'mt-0.5 flex min-w-0 flex-wrap items-center gap-1',
+    children: [
+      cards
+        ? jsx(
+            CountFlag,
+            {
+              icon: 'project',
+              label: waiting ? t('kanbanWaiting', waiting) : t('kanbanCards', cards),
+              title: t('kanbanCards', cards),
+              tone: waiting ? 'border-amber-500/60 text-amber-600 dark:text-amber-400' : null
+            },
+            'kanban'
+          )
+        : null,
+      agents
+        ? jsx(
+            CountFlag,
+            {
+              icon: 'git-branch',
+              label: t('subagents', agents),
+              title: t('subagents', agents),
+              tone: 'border-violet-400/50 text-violet-500 dark:text-violet-400'
+            },
+            'subagents'
+          )
+        : null
+    ]
+  })
+}
+
+function SessionRow({ focusedId, onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, row, status, t, view }) {
   const pinned = Boolean(row.pinned)
   const unread = row?.unread === true
   const focused = isFocusedRow(row, focusedId)
@@ -1179,6 +1395,19 @@ function SessionRow({ focusedId, onArchive, onMove, onOnlyPlatform, onOpen, onTo
     view.sources.length === 1 &&
     view.sources[0] === familyOf(row)
 
+  // Väntar sessionen på ett svar är raden varmtonad: etiketten säger det med
+  // ord, tonen gör den synlig i en lista man scrollar förbi.
+  const waiting = status === 'waiting'
+  const stateHint =
+    status === 'waiting'
+      ? t('attentionHint')
+      : status === 'working'
+        ? t('working')
+        : status === 'stalled'
+          ? t('flagQuiet', formatAge(row?.last_active, t('now')))
+          : null
+  const tooltip = [title, note, stateHint, focused ? t('focusedHint') : null].filter(Boolean).join('\n')
+
   return jsxs(ContextMenu, {
     children: [
       jsx(ContextMenuTrigger, {
@@ -1190,9 +1419,15 @@ function SessionRow({ focusedId, onArchive, onMove, onOnlyPlatform, onOpen, onTo
               type: 'button',
               'aria-current': focused ? 'true' : undefined,
               'data-focused': focused ? 'true' : undefined,
+              'data-status': status || undefined,
               'data-session-id': row.id,
-              className: `relative flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-[6px] py-1 pl-2 text-left hover:bg-(--ui-control-hover-background) ${pinned ? 'pr-2' : 'pr-6'}`,
-              title: focused ? `${title}\n${note}\n${t('focusedHint')}` : `${title}\n${note}`,
+              className: `relative flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-[6px] py-1 pl-2 text-left ${
+                waiting ? '' : 'hover:bg-(--ui-control-hover-background)'
+              } ${pinned ? 'pr-2' : 'pr-6'}`,
+              style: waiting
+                ? { backgroundColor: 'color-mix(in srgb, #f59e0b 13%, transparent)' }
+                : undefined,
+              title: tooltip,
               onClick: event =>
                 onOpen(row, event.metaKey || event.ctrlKey ? 'tab' : 'in-place'),
               children: [
@@ -1244,14 +1479,21 @@ function SessionRow({ focusedId, onArchive, onMove, onOnlyPlatform, onOpen, onTo
                 jsxs('span', {
                   className: 'min-w-0 flex-1 self-center',
                   children: [
-                    jsx('span', {
-                      className: `block truncate text-[0.8125rem] ${unread || focused ? 'font-medium text-foreground' : 'text-(--ui-text-secondary)'} group-hover/row:text-foreground ${SIDEBAR_TRUNCATED_LEADING}`,
-                      children: title
+                    jsxs('span', {
+                      className: 'flex min-w-0 items-center gap-1',
+                      children: [
+                        jsx('span', {
+                          className: `min-w-0 flex-1 truncate text-[0.8125rem] ${unread || focused ? 'font-medium text-foreground' : 'text-(--ui-text-secondary)'} group-hover/row:text-foreground ${SIDEBAR_TRUNCATED_LEADING}`,
+                          children: title
+                        }),
+                        jsx(StatusFlag, { row, status, t })
+                      ]
                     }),
                     jsx('span', {
                       className: 'block truncate text-[0.6875rem] leading-[1.3] text-(--ui-text-quaternary)',
                       children: note
-                    })
+                    }),
+                    jsx(RowCounts, { row, t })
                   ]
                 })
               ]
@@ -1438,6 +1680,25 @@ function Pane() {
   const data = query.data || null
   const errors = Array.isArray(data?.errors) ? data.errors : []
 
+  // Levande status: gatewayns egen lista över de turer som lever just nu, med
+  // `waiting` när ett kort väntar på ett svar. Den pollas oftare än listan
+  // eftersom en fråga ska synas inom några sekunder. Ett tomt eller misslyckat
+  // svar är ofarligt — raderna faller då tillbaka på turens lease på disk.
+  const liveQuery = useQuery({
+    queryKey: [...QUERY_KEY, 'live'],
+    queryFn: () =>
+      Promise.resolve(host.request('session.active_list', {}))
+        .then(normalizeLive)
+        .catch(() => EMPTY_LIVE),
+    staleTime: 4_000,
+    refetchInterval: LIVE_POLL_MS,
+    refetchOnWindowFocus: true
+  })
+
+  // Kartan kan komma från en annan realm (plugin-modulen evalueras i sin egen
+  // kontext), så kontrollera formen i stället för `instanceof Map`.
+  const live = liveQuery.data && typeof liveQuery.data.get === 'function' ? liveQuery.data : EMPTY_LIVE
+
   // Alla hämtade rader, utan vy-filter: pinnade överstyrningar och arkiverade
   // rader tillämpas här, en gång. Dubbletter slås bort på rad-id, så en
   // kronrad som även råkat ligga i huvudfönstret aldrig renderas två gånger.
@@ -1460,15 +1721,7 @@ function Pane() {
     return merged.filter(row => !hidden[durableId(row)])
   }, [cronQuery.data, data, hidden, pendingPin, wantsCron])
 
-  const rows = useMemo(() => {
-    const visible = applyView(allRows, view)
-
-    return {
-      all: allRows.length,
-      pinned: visible.filter(row => row.pinned),
-      recents: visible.filter(row => !row.pinned)
-    }
-  }, [allRows, view])
+  const rows = useMemo(() => groupRows(allRows, view, live), [allRows, live, view])
 
   /**
    * Plattformarna som faktiskt finns i listan, med antal rader var. Menyn
@@ -1761,7 +2014,7 @@ function Pane() {
     setBust(value => value + 1)
   }, [])
 
-  const total = rows.pinned.length + rows.recents.length
+  const total = rows.total
   const loading = query.isLoading && !data
   const filtering = isFiltering(view)
   const platformFilterLabel =
@@ -1898,6 +2151,27 @@ function Pane() {
                 children: t('profilesError', errors.length)
               })
             : null,
+          rows.attention.length
+            ? jsxs('div', {
+                children: [
+                  jsx(SectionLabel, {
+                    children: t('attention'),
+                    count: rows.attention.length,
+                    families,
+                    onChange: setView,
+                    onCleanup: startCleanup,
+                    onClear: clearView,
+                    onToggleFamily: toggleFamily,
+                    t,
+                    tone: 'attention',
+                    view
+                  }),
+                  rows.attention.map(item =>
+                    jsx(SessionRow, { row: item.row, status: item.status, ...rowProps }, durableId(item.row))
+                  )
+                ]
+              })
+            : null,
           rows.pinned.length
             ? jsxs('div', {
                 children: [
@@ -1912,7 +2186,9 @@ function Pane() {
                     t,
                     view
                   }),
-                  rows.pinned.map(row => jsx(SessionRow, { row, ...rowProps }, durableId(row)))
+                  rows.pinned.map(item =>
+                    jsx(SessionRow, { row: item.row, status: item.status, ...rowProps }, durableId(item.row))
+                  )
                 ]
               })
             : null,
@@ -1930,7 +2206,9 @@ function Pane() {
                     t,
                     view
                   }),
-                  rows.recents.map(row => jsx(SessionRow, { row, ...rowProps }, durableId(row)))
+                  rows.recents.map(item =>
+                    jsx(SessionRow, { row: item.row, status: item.status, ...rowProps }, durableId(item.row))
+                  )
                 ]
               })
             : null,
@@ -2076,11 +2354,17 @@ export default {
  */
 export const __test = {
   CleanupStrip,
+  RowCounts,
+  StatusFlag,
   applyView,
   archiveMany,
   cleanupCutoff,
   cleanupTargets,
   collectForCleanup,
   familyOf,
-  onlyPlatformSources
+  groupRows,
+  needsAnswer,
+  normalizeLive,
+  onlyPlatformSources,
+  statusOf
 }

@@ -428,7 +428,7 @@ const marked = collect(
     node.props?.style?.width === undefined
 )
 assert.equal(marked.length, 1, 'en tonad botten på den fokuserade raden')
-assert.match(marked[0].props.style.backgroundColor, /var\(--theme-primary\)/)
+assert.match(marked[0].props.style.backgroundColor, /var\(--ui-row-open-background/)
 const bar = collect(tree, node => node.props?.style?.width === 2)
 assert.equal(bar.length, 1, 'en fast vänsterkant på den fokuserade raden')
 assert.match(bar[0].props.style.backgroundColor, /var\(--theme-primary\)/)

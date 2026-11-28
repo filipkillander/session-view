@@ -1205,7 +1205,11 @@ function SessionRow({ focusedId, onArchive, onMove, onOnlyPlatform, onOpen, onTo
                       className:
                         'pointer-events-none absolute inset-0 rounded-[6px]',
                       style: {
-                        backgroundColor: 'color-mix(in srgb, var(--theme-primary) 14%, transparent)'
+                        // Appens egen "öppen rad"-ton, så markeringen ser ut som
+                        // en del av appen och följer temat. Reserven är en svag
+                        // accentton för en build som saknar variabeln.
+                        backgroundColor:
+                          'var(--ui-row-open-background, color-mix(in srgb, var(--theme-primary) 14%, transparent))'
                       }
                     })
                   : null,

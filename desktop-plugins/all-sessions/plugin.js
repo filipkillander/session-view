@@ -52,7 +52,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'all-sessions'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '0.6.0'
+const VERSION = '0.7.0'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -71,6 +71,15 @@ const CRON_LIMIT = 200
 
 /** Svaret panelen låtsas få när cron-hämtningen är avstängd. */
 const EMPTY_PAYLOAD = { pinned: [], recents: [], errors: [], total: 0 }
+
+/**
+ * Städningen (bulk-arkivering) sveper listan i sidor i stället för att bara
+ * titta på det som råkar synas: annars skulle "30 dagar" arkivera 200 av 585
+ * cron-körningar utan att säga det. Taket håller ett svep bounded även om
+ * listan växer; panelen säger till när taket nåddes.
+ */
+const CLEANUP_PAGE = 500
+const CLEANUP_MAX_PAGES = 12
 
 /** Projektlistan är profil-scopad och ändras sällan: en kort cache räcker. */
 const PROJECT_CACHE_TTL_MS = 60_000
@@ -183,6 +192,25 @@ const MESSAGES = {
     archiveFailed: 'Could not archive the session',
     archived: 'Session archived',
     clearFilter: 'Clear filter',
+    cleanupArchive: 'Archive',
+    cleanupCancel: 'Cancel',
+    cleanupCapped: 'The scan stopped at its ceiling, so a few older ones may remain.',
+    cleanupConfirmCron: (count, window) =>
+      `Archive ${count} cron run${count === 1 ? '' : 's'} from ${window}?`,
+    cleanupConfirmEmpty: count =>
+      `Archive ${count} empty session${count === 1 ? '' : 's'} that were started but never got a message?`,
+    cleanupCounting: label => `Counting ${label}…`,
+    cleanupCountingPages: (pages, rows) => `${pages} page(s), ${rows} row(s)`,
+    cleanupCronMonth: 'Archive cron from 30 days',
+    cleanupCronToday: 'Archive cron from today',
+    cleanupCronWeek: 'Archive cron from 7 days',
+    cleanupDone: count => `${count} session${count === 1 ? '' : 's'} archived`,
+    cleanupEmpty: 'Archive empty sessions',
+    cleanupError: 'The cleanup stopped.',
+    cleanupFailed: count => `${count} could not be archived`,
+    cleanupKeeps: 'Messages are kept; the row leaves the list.',
+    cleanupNone: 'Nothing to archive.',
+    cleanupRunning: (done, total) => `Archiving ${done}/${total}…`,
     empty: 'No sessions yet.',
     filterCron: 'Show cron runs',
     filterHint: 'Right-click for filters and sorting',
@@ -198,6 +226,7 @@ const MESSAGES = {
     noMatches: 'No sessions match the filter.',
     noPlatforms: 'No platforms in the list',
     now: 'now',
+    onlyPlatform: label => `Show only ${label}`,
     openTab: 'Open in new tab',
     openWindow: 'Open in its own window',
     pin: 'Pin',
@@ -249,6 +278,9 @@ const MESSAGES = {
     unpinAction: title => `Unpin ${title}`,
     unpinFailed: 'Could not unpin the session',
     untitled: 'Untitled session',
+    windowMonth: 'the last 30 days',
+    windowToday: 'today',
+    windowWeek: 'the last 7 days',
     working: 'Working'
   },
   sv: {
@@ -257,6 +289,25 @@ const MESSAGES = {
     archiveFailed: 'Kunde inte arkivera sessionen',
     archived: 'Sessionen arkiverad',
     clearFilter: 'Rensa filter',
+    cleanupArchive: 'Arkivera',
+    cleanupCancel: 'Avbryt',
+    cleanupCapped: 'Sökningen stannade vid taket, så några äldre kan återstå.',
+    cleanupConfirmCron: (count, window) =>
+      `Arkivera ${count} ${count === 1 ? 'cron-körning' : 'cron-körningar'} från ${window}?`,
+    cleanupConfirmEmpty: count =>
+      `Arkivera ${count} ${count === 1 ? 'tom session' : 'tomma sessioner'} som startats men aldrig fick ett meddelande?`,
+    cleanupCounting: label => `Räknar ${label}…`,
+    cleanupCountingPages: (pages, rows) => `${pages} sidor, ${rows} rader`,
+    cleanupCronMonth: 'Arkivera cron från 30 dagar',
+    cleanupCronToday: 'Arkivera cron från i dag',
+    cleanupCronWeek: 'Arkivera cron från 7 dagar',
+    cleanupDone: count => `${count} ${count === 1 ? 'session' : 'sessioner'} arkiverade`,
+    cleanupEmpty: 'Arkivera tomma sessioner',
+    cleanupError: 'Städningen stannade.',
+    cleanupFailed: count => `${count} kunde inte arkiveras`,
+    cleanupKeeps: 'Meddelandena sparas, raden lämnar listan.',
+    cleanupNone: 'Inget att arkivera.',
+    cleanupRunning: (done, total) => `Arkiverar ${done}/${total}…`,
     empty: 'Inga sessioner än.',
     filterCron: 'Visa cron-körningar',
     filterHint: 'Högerklicka för filter och sortering',
@@ -272,6 +323,7 @@ const MESSAGES = {
     noMatches: 'Inga sessioner matchar filtret.',
     noPlatforms: 'Inga plattformar i listan',
     now: 'nu',
+    onlyPlatform: label => `Visa bara ${label}`,
     openTab: 'Öppna i ny flik',
     openWindow: 'Öppna i eget fönster',
     pin: 'Pinna',
@@ -323,6 +375,9 @@ const MESSAGES = {
     unpinAction: title => `Avpinna ${title}`,
     unpinFailed: 'Kunde inte avpinna sessionen',
     untitled: 'Namnlös session',
+    windowMonth: 'de senaste 30 dagarna',
+    windowToday: 'i dag',
+    windowWeek: 'de senaste 7 dagarna',
     working: 'Arbetar'
   }
 }
@@ -524,6 +579,119 @@ function applyView(rows, view) {
   return sortRows(visible, view?.sort)
 }
 
+// ── städning: bulk-arkivering ──────────────────────────────────────────────
+
+/** Sekundgräns för städfönstren. "I dag" betyder lokal midnatt, inte 24 h. */
+function cleanupCutoff(windowId) {
+  const now = new Date()
+
+  if (windowId === 'today') {
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000
+  }
+
+  return now.getTime() / 1000 - (windowId === 'week' ? 7 : 30) * 86_400
+}
+
+function cleanupWindowLabel(windowId, t) {
+  if (windowId === 'today') return t('windowToday')
+  if (windowId === 'week') return t('windowWeek')
+
+  return t('windowMonth')
+}
+
+/**
+ * Vilka rader som får städas. En session som arbetar just nu lämnas alltid
+ * utanför: att arkivera en pågående körning gömmer den under fötterna på sig
+ * själv. Cron fönsterfiltreras på senaste aktivitet, tomma på meddelandecount.
+ */
+function cleanupTargets(rows, { kind, window: windowId }) {
+  const cutoff = cleanupCutoff(windowId)
+
+  return rows.filter(row => {
+    if (row?.is_active === true) return false
+    if (kind === 'cron') return Number(row?.last_active || 0) >= cutoff
+
+    return Number(row?.message_count || 0) === 0
+  })
+}
+
+/**
+ * Sveper hela session listan i sidor och returnerar varje rad en gång.
+ * `minMessages: 0` tar med sessioner som startats utan ett enda meddelande —
+ * det är dem "tomma sessioner" städar. Svepningen är bounded av
+ * CLEANUP_MAX_PAGES och kan avbrytas genom att `isCancelled` svarar true.
+ */
+async function collectForCleanup({ includeCron, isCancelled, minMessages, onProgress, sources }) {
+  const found = new Map()
+  let pages = 0
+  let total = 0
+
+  while (pages < CLEANUP_MAX_PAGES) {
+    const path =
+      `/sessions?limit=${CLEANUP_PAGE}&offset=${pages * CLEANUP_PAGE}` +
+      `&min_messages=${minMessages}&fresh=1` +
+      `${sources ? `&sources=${sources}` : ''}${includeCron ? '&include_cron=1' : ''}`
+    const payload = await _ctx.rest(path)
+
+    if (isCancelled?.()) return { cancelled: true, pages, rows: [], total }
+
+    const rows = [...(payload?.pinned || []), ...(payload?.recents || [])]
+    total = Number(payload?.total || 0)
+
+    for (const row of rows) if (row?.id) found.set(String(row.id), row)
+
+    pages += 1
+    onProgress?.({ pages, rows: found.size, total })
+
+    if (rows.length < CLEANUP_PAGE) break
+  }
+
+  return { capped: pages >= CLEANUP_MAX_PAGES, pages, rows: [...found.values()], total }
+}
+
+/**
+ * Arkiverar raderna en i taget. `request` och `pin` skickas in, så panelen och
+ * testet delar samma regel utan att gå via host-objektet.
+ */
+async function archiveMany({ isCancelled, onProgress, pin, request, rows }) {
+  let failed = 0
+  const archived = []
+
+  for (let index = 0; index < rows.length; index += 1) {
+    if (isCancelled?.()) break
+
+    const row = rows[index]
+
+    try {
+      try {
+        pin?.(row)
+      } catch {
+        /* pin-storen är lokal; ett fel här får inte stoppa arkiveringen */
+      }
+      await request(row)
+      archived.push(durableId(row) || String(row.id))
+    } catch {
+      failed += 1
+    }
+
+    onProgress?.({ done: index + 1, failed, total: rows.length })
+  }
+
+  return { archived, failed }
+}
+
+/**
+ * Radmenyns "Visa bara X": en plattform, eller tillbaka till alla.
+ * Returnerar nästa `sources`-värde så panelen bara behöver spara det.
+ */
+function onlyPlatformSources(row, view) {
+  const family = familyOf(row)
+  const current = Array.isArray(view?.sources) ? view.sources : null
+  const already = current !== null && current.length === 1 && current[0] === family
+
+  return already ? null : [family]
+}
+
 /**
  * RPC-argument för en rads profil. Den egna (aktiva) profilen lämnas tom så
  * anropet hamnar på den ambienta gatewayen, precis som appens egen radmeny;
@@ -628,7 +796,7 @@ function CheckMark() {
  * och på båda sektionsrubrikerna, så ett högerklick var som helst på listans
  * rubriker öppnar den. Valen sparas per maskin.
  */
-function ViewMenu({ families, onChange, onClear, onToggleFamily, t, view }) {
+function ViewMenu({ families, onChange, onCleanup, onClear, onToggleFamily, t, view }) {
   const sortItem = (id, label) =>
     jsx(
       ContextMenuItem,
@@ -641,6 +809,23 @@ function ViewMenu({ families, onChange, onClear, onToggleFamily, t, view }) {
               className: 'grid w-3.5 shrink-0 place-items-center',
               children: view.sort === id ? jsx(CheckMark, {}) : null
             }),
+            jsx('span', { children: label })
+          ]
+        })
+      },
+      id
+    )
+
+  /** Städningens fyra poster. De öppnar en bekräftelse i panelen, aldrig direkt. */
+  const cleanupItem = (label, action, id) =>
+    jsx(
+      ContextMenuItem,
+      {
+        onSelect: action,
+        children: jsxs('span', {
+          className: 'flex items-center gap-2',
+          children: [
+            jsx(Codicon, { name: 'trash', size: '0.8125rem' }),
             jsx('span', { children: label })
           ]
         })
@@ -760,12 +945,17 @@ function ViewMenu({ families, onChange, onClear, onToggleFamily, t, view }) {
             jsx('span', { children: t('clearFilter') })
           ]
         })
-      })
+      }),
+      jsx(ContextMenuSeparator, {}),
+      cleanupItem(t('cleanupCronToday'), () => onCleanup({ kind: 'cron', window: 'today' }), 'cleanup-today'),
+      cleanupItem(t('cleanupCronWeek'), () => onCleanup({ kind: 'cron', window: 'week' }), 'cleanup-week'),
+      cleanupItem(t('cleanupCronMonth'), () => onCleanup({ kind: 'cron', window: 'month' }), 'cleanup-month'),
+      cleanupItem(t('cleanupEmpty'), () => onCleanup({ kind: 'empty' }), 'cleanup-empty')
     ]
   })
 }
 
-function SectionLabel({ children, count, families, onChange, onClear, onToggleFamily, t, view }) {
+function SectionLabel({ children, count, families, onChange, onCleanup, onClear, onToggleFamily, t, view }) {
   return jsxs(ContextMenu, {
     children: [
       jsx(ContextMenuTrigger, {
@@ -794,7 +984,7 @@ function SectionLabel({ children, count, families, onChange, onClear, onToggleFa
           ]
         })
       }),
-      jsx(ViewMenu, { families, onChange, onClear, onToggleFamily, t, view })
+      jsx(ViewMenu, { families, onChange, onCleanup, onClear, onToggleFamily, t, view })
     ]
   })
 }
@@ -830,7 +1020,7 @@ function MoveToProjectItems({ onMove, row, t }) {
   })
 }
 
-function SessionMenu({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
+function SessionMenu({ onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, onlyThis, row, t }) {
   const pinned = Boolean(row.pinned)
 
   return jsxs(ContextMenuContent, {
@@ -853,6 +1043,20 @@ function SessionMenu({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
           children: [
             jsx(Codicon, { name: 'open-preview', size: '0.8125rem' }),
             jsx('span', { children: t('openWindow') })
+          ]
+        })
+      }),
+      jsx(ContextMenuItem, {
+        onSelect: () => onOnlyPlatform(row),
+        children: jsxs('span', {
+          className: 'flex items-center gap-2',
+          children: [
+            jsx(Codicon, { name: 'filter', size: '0.8125rem' }),
+            jsx('span', {
+              children: onlyThis
+                ? t('allPlatforms')
+                : t('onlyPlatform', platformLabel(platformOf(row), t))
+            })
           ]
         })
       }),
@@ -899,7 +1103,7 @@ function SessionMenu({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
   })
 }
 
-function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
+function SessionRow({ onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, row, t, view }) {
   const pinned = Boolean(row.pinned)
   const unread = row?.unread === true
   const source = platformOf(row)
@@ -907,6 +1111,10 @@ function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
   const color = platformColor(source)
   const title = titleOf(row, t)
   const note = noteFor(row, t)
+  const onlyThis =
+    Array.isArray(view?.sources) &&
+    view.sources.length === 1 &&
+    view.sources[0] === familyOf(row)
 
   return jsxs(ContextMenu, {
     children: [
@@ -975,7 +1183,7 @@ function SessionRow({ onArchive, onMove, onOpen, onTogglePin, row, t }) {
           ]
         })
       }),
-      jsx(SessionMenu, { onArchive, onMove, onOpen, onTogglePin, row, t })
+      jsx(SessionMenu, { onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, onlyThis, row, t })
     ]
   })
 }
@@ -987,6 +1195,106 @@ function RowSkeleton({ key }) {
   })
 }
 
+/**
+ * Städningens rad ovanför listan: räknar, frågar, arkiverar, kvitterar.
+ * Bekräftelsen ligger i panelen i stället för i en meny, så antalet syns
+ * tillsammans med vad som faktiskt händer och ingenting arkiveras av misstag.
+ */
+function CleanupStrip({ cleanup, onArchive, onCancel, t }) {
+  const counting = cleanup.phase === 'counting'
+  const running = cleanup.phase === 'running'
+  const busy = counting || running
+  const label = cleanup.kind === 'cron' ? cleanupWindowLabel(cleanup.window, t) : t('cleanupEmpty')
+
+  let body = ''
+  let detail = null
+
+  if (counting) {
+    body = t('cleanupCounting', label)
+    detail = cleanup.progress?.pages
+      ? t('cleanupCountingPages', cleanup.progress.pages, cleanup.progress.rows)
+      : null
+  } else if (running) {
+    body = t('cleanupRunning', cleanup.progress?.done || 0, cleanup.progress?.total || 0)
+  } else if (cleanup.phase === 'done') {
+    body = t('cleanupDone', cleanup.archived || 0)
+    detail = cleanup.failed ? t('cleanupFailed', cleanup.failed) : null
+  } else if (cleanup.phase === 'error') {
+    body = t('cleanupError')
+    detail = String(cleanup.error?.message || cleanup.error || '')
+  } else {
+    const count = cleanup.rows?.length || 0
+
+    body = count
+      ? cleanup.kind === 'cron'
+        ? t('cleanupConfirmCron', count, label)
+        : t('cleanupConfirmEmpty', count)
+      : t('cleanupNone')
+    detail = count
+      ? [t('cleanupKeeps'), cleanup.capped ? t('cleanupCapped') : null].filter(Boolean).join(' ')
+      : null
+  }
+
+  const canConfirm = cleanup.phase === 'confirm' && (cleanup.rows?.length || 0) > 0
+
+  return jsxs('div', {
+    className:
+      'mx-1 mt-1 shrink-0 rounded-[6px] border border-(--ui-stroke-secondary) px-2 py-1.5',
+    children: [
+      jsxs('div', {
+        className: 'flex items-start gap-1.5',
+        children: [
+          jsx('span', {
+            className: `mt-[2px] shrink-0 text-(--ui-text-tertiary)${busy ? ' animate-spin' : ''}`,
+            children: jsx(Codicon, {
+              name: busy ? 'loading' : cleanup.phase === 'done' ? 'check' : 'trash',
+              size: '0.75rem'
+            })
+          }),
+          jsxs('div', {
+            className: 'min-w-0 flex-1',
+            children: [
+              jsx('div', {
+                className: 'text-[0.6875rem] leading-[1.35] text-(--ui-text-secondary)',
+                children: body
+              }),
+              detail
+                ? jsx('div', {
+                    className: 'mt-0.5 break-words text-[0.625rem] leading-[1.3] text-(--ui-text-quaternary)',
+                    children: detail
+                  })
+                : null
+            ]
+          })
+        ]
+      }),
+      canConfirm || busy
+        ? jsxs('div', {
+            className: 'mt-1 flex items-center gap-1',
+            children: [
+              canConfirm
+                ? jsx('button', {
+                    type: 'button',
+                    className:
+                      'rounded-[4px] border border-(--ui-stroke-secondary) px-1.5 py-0.5 text-[0.625rem] font-medium text-foreground hover:bg-(--ui-control-hover-background)',
+                    onClick: () => onArchive(cleanup.rows, cleanup.token),
+                    children: t('cleanupArchive')
+                  })
+                : null,
+              jsx('button', {
+                type: 'button',
+                className:
+                  'rounded-[4px] px-1.5 py-0.5 text-[0.625rem] text-(--ui-text-tertiary) hover:bg-(--ui-control-hover-background) hover:text-foreground',
+                onClick: onCancel,
+                children: t('cleanupCancel')
+              })
+            ]
+          })
+        : null
+    ]
+  })
+}
+
 function Pane() {
   const t = usePluginI18n(ID)
   const queryClient = useQueryClient()
@@ -995,6 +1303,9 @@ function Pane() {
   const [hidden, setHidden] = useState({})
   // Vyn läses en gång per montering: filtren hör till maskinen, inte sessionen.
   const [view, setViewState] = useState(readView())
+  // Städningen (bulk-arkivering) är en liten tillståndsmaskin: räkna, bekräfta,
+  // arkivera, kvittera. Ingenting arkiveras förrän användaren tryckt Arkivera.
+  const [cleanup, setCleanup] = useState(null)
 
   // Panelen ligger som en flik i sidomenyn. Den pollar var 20:e sekund och
   // hämtar om när fönstret får fokus; backendcachen (8 s) ser till att flera
@@ -1100,6 +1411,115 @@ function Pane() {
   }, [])
 
   const clearView = useCallback(() => setView(VIEW_DEFAULT), [setView])
+
+  /** Radmenyns "Visa bara X": en plattform, eller tillbaka till alla. */
+  const onlyPlatform = useCallback(row => setView({ sources: onlyPlatformSources(row, readView()) }), [setView])
+
+  /**
+   * Steg 1 av städningen: räkna vad som skulle arkiveras, i hela listan och
+   * inte bara i det som råkar synas. Cron sveps billigt (källfilter), tomma
+   * sessioner kräver ett svep över allt med `min_messages=0` och tar därför
+   * några sekunder. Resultatet är en bekräftelse, aldrig en arkivering.
+   */
+  const startCleanup = useCallback(async request => {
+    const token = { cancelled: false }
+    const { kind, window: windowId } = request
+    const progress = { pages: 0, rows: 0 }
+
+    setCleanup({ kind, phase: 'counting', progress, token, window: windowId })
+
+    const onProgress = next => {
+      if (!token.cancelled) {
+        setCleanup(current => (current?.token === token ? { ...current, progress: next } : current))
+      }
+    }
+
+    try {
+      const sweep =
+        kind === 'cron'
+          ? await collectForCleanup({ isCancelled: () => token.cancelled, minMessages: 1, onProgress, sources: 'cron' })
+          : // Tomma sessioner finns i alla källor, även cron: en cron-körning
+            // som aldrig fick ett meddelande är också en tom tråd. Därför
+            // include_cron här, annars skulle de 179 tomma cron-raderna i en
+            // aktiv profil aldrig hittas.
+            await collectForCleanup({
+              includeCron: true,
+              isCancelled: () => token.cancelled,
+              minMessages: 0,
+              onProgress
+            })
+
+      if (token.cancelled || sweep.cancelled) return
+
+      const rows = cleanupTargets(sweep.rows, { kind, window: windowId })
+
+      setCleanup({ capped: sweep.capped === true, kind, phase: 'confirm', rows, token, window: windowId })
+    } catch (error) {
+      if (!token.cancelled) setCleanup({ error, kind, phase: 'error', token, window: windowId })
+    }
+  }, [])
+
+  const cancelCleanup = useCallback(() => {
+    setCleanup(current => {
+      if (current?.token) current.token.cancelled = true
+
+      return null
+    })
+  }, [])
+
+  /**
+   * Steg 2: arkivera varje rad genom appens egen dörr (`session.archive`), en
+   * i taget. Sekventiellt med flit: samma profil kan få flera skrivningar och
+   * en serie undviker låskonflikter i profilens state.db. Raderna lämnar listan
+   * direkt när de är arkiverade, och en misslyckad rad räknas och rapporteras.
+   */
+  const archiveRows = useCallback(
+    async (rows, token) => {
+      setCleanup(current =>
+        current?.token === token
+          ? { ...current, phase: 'running', progress: { done: 0, total: rows.length } }
+          : current
+      )
+
+      const result = await archiveMany({
+        isCancelled: () => token?.cancelled === true,
+        onProgress: ({ done, failed, total }) => {
+          if (done % 5 !== 0 && done !== total) return
+
+          setCleanup(current =>
+            current?.token === token ? { ...current, progress: { done, failed, total } } : current
+          )
+        },
+        pin: row => host.sessions.pin(durableId(row) || row.id, false),
+        request: row =>
+          host.request('session.archive', { archived: true, session_id: row.id, ...profileArg(row) }),
+        rows
+      })
+
+      setHidden(current => {
+        const next = { ...current }
+        for (const id of result.archived) if (id) next[id] = true
+
+        return next
+      })
+      refresh()
+      setCleanup({ archived: result.archived.length, failed: result.failed, phase: 'done', token })
+    },
+    [refresh]
+  )
+
+  // Kvittot stänger sig självt; en ny städning avbryter timern.
+  useEffect(() => {
+    if (cleanup?.phase !== 'done') return undefined
+
+    const token = cleanup.token
+    const timer = setTimeout(
+      () => setCleanup(current => (current?.token === token && current?.phase === 'done' ? null : current)),
+      6_000
+    )
+
+    return () => clearTimeout(timer)
+  }, [cleanup])
 
   /**
    * Ett kryss i plattformslistan. Från "alla plattformar" materialiseras hela
@@ -1232,8 +1652,10 @@ function Pane() {
     families,
     onArchive: archive,
     onChange: setView,
+    onCleanup: startCleanup,
     onClear: clearView,
     onMove: moveToProject,
+    onOnlyPlatform: onlyPlatform,
     onOpen: open,
     onToggleFamily: toggleFamily,
     onTogglePin: togglePin,
@@ -1289,6 +1711,7 @@ function Pane() {
               jsx(ViewMenu, {
                 families,
                 onChange: setView,
+                onCleanup: startCleanup,
                 onClear: clearView,
                 onToggleFamily: toggleFamily,
                 t,
@@ -1307,6 +1730,9 @@ function Pane() {
           })
         ]
       }),
+      cleanup
+        ? jsx(CleanupStrip, { cleanup, onArchive: archiveRows, onCancel: cancelCleanup, t })
+        : null,
       jsxs('div', {
         className: 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pb-3',
         children: [
@@ -1348,6 +1774,7 @@ function Pane() {
                     count: rows.pinned.length,
                     families,
                     onChange: setView,
+                    onCleanup: startCleanup,
                     onClear: clearView,
                     onToggleFamily: toggleFamily,
                     t,
@@ -1365,6 +1792,7 @@ function Pane() {
                     count: rows.recents.length,
                     families,
                     onChange: setView,
+                    onCleanup: startCleanup,
                     onClear: clearView,
                     onToggleFamily: toggleFamily,
                     t,
@@ -1507,4 +1935,20 @@ export default {
       _ctx = null
     })
   }
+}
+
+/**
+ * Testbar yta. Appen ser bara `default`; de här funktionerna finns för
+ * testsviten, som annars måste rendera hela React-trädet för att komma åt
+ * städningens regler (svepning, arkiveringsserie, fönstergränser).
+ */
+export const __test = {
+  CleanupStrip,
+  applyView,
+  archiveMany,
+  cleanupCutoff,
+  cleanupTargets,
+  collectForCleanup,
+  familyOf,
+  onlyPlatformSources
 }

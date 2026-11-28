@@ -35,7 +35,7 @@ _SOURCE_LIMIT = 12
 # several Desktop windows can poll at once. A short TTL keeps a poll storm from
 # multiplying the same scan while staying inside "recent activity" truth.
 _CACHE_TTL_SECONDS = 8.0
-_cache: dict[tuple[int, int, bool, tuple[str, ...]], tuple[float, dict[str, object]]] = {}
+_cache: dict[tuple[int, int, bool, int, tuple[str, ...]], tuple[float, dict[str, object]]] = {}
 
 # Field allow-list for the wire. The full row carries system prompts, model
 # config and usage the pane never renders; sending it over the plugin IPC on
@@ -131,9 +131,10 @@ def _collect(
     offset: int,
     include_cron: bool,
     sources: list[str] | None = None,
+    min_messages: int = 1,
     fresh: bool = False,
 ) -> dict[str, object]:
-    key = (limit, offset, include_cron, tuple(sources or ()))
+    key = (limit, offset, include_cron, min_messages, tuple(sources or ()))
     cached = _cache.get(key)
     now = time.monotonic()
     if cached and cached[0] > now and not fresh:
@@ -151,7 +152,7 @@ def _collect(
         payload = get_profiles_sessions(
             limit=limit,
             offset=offset,
-            min_messages=1,
+            min_messages=min_messages,
             archived="exclude",
             order="recent",
             profile="all",
@@ -199,13 +200,24 @@ def sessions(
     include_cron: bool = False,
     fresh: bool = False,
     sources: str | None = None,
+    min_messages: int = Query(1, ge=0, le=100),
 ) -> dict[str, object]:
     """Cross-profile session rows: pinned group first, then recent activity.
 
     ``sources`` is a comma-separated source filter (``sources=cron``). The pane
     uses it for its own, smaller cron window so cron runs never compete with
-    conversations for the page. ``include_cron`` is off by default for the same
-    reason: cron runs are their own surface in the sidebar. ``fresh`` skips the
-    short cache — a user action (pin, refresh) may not wait out the TTL.
+    conversations for the page. ``min_messages=0`` also returns sessions that
+    were started but never got a message, which is how the pane finds its empty
+    threads for cleanup. ``include_cron`` is off by default for the same reason
+    as ``sources``: cron runs are their own surface in the sidebar. ``fresh``
+    skips the short cache — a user action (pin, refresh) may not wait out the
+    TTL.
     """
-    return _collect(limit, offset, include_cron, parse_sources(sources), fresh)
+    return _collect(
+        limit,
+        offset,
+        include_cron,
+        parse_sources(sources),
+        min_messages,
+        fresh,
+    )

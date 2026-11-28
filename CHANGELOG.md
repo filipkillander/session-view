@@ -10,6 +10,30 @@ All notable changes follow Semantic Versioning.
   användare, ren `main` på exakt revision, privat remote, `verify.sh` och
   hash-återläsning gäller oförändrat.
 
+## 0.7.0 - 2026-11-28
+
+- **Bulk-arkivering av cron-körningar**: vyns meny har tre poster som arkiverar
+  cron från i dag, de senaste 7 dagarna eller de senaste 30 dagarna. Städningen
+  sveper hela listan i sidor (inte bara det som syns) och visar exakt antal i en
+  bekräftelserad ovanför listan innan något arkiveras. Arkiveringen går genom
+  appens egen dörr `session.archive`, en rad i taget, och en misslyckad rad
+  stoppar inte resten; kvittot säger hur många som arkiverades och hur många som
+  inte gick. En session som arbetar just nu lämnas alltid utanför.
+- **Bulk-arkivering av tomma sessioner**: sessioner som startats men aldrig fick
+  ett meddelande. De hittas genom att svepa med `min_messages=0` och
+  `include_cron=1` (en cron-körning utan meddelanden är också en tom tråd), och
+  kräver därför ett svep över hela listan: räkningen tar cirka 20 sekunder i en
+  aktiv profil och visas med sidoräknare medan den pågår.
+- **Filtrera på en plattform från raden**: radmenyn har **Visa bara \<plattform\>**
+  som filtrerar listan till radens plattformsfamilj, och samma val igen släpper
+  filtret. Plattformsfiltret i vyns meny finns kvar oförändrat.
+- `/sessions` tar emot `min_messages` (0–100, standard 1). Med 0 returneras även
+  sessioner utan meddelanden, vilket är det enda sättet att räkna tomma trådar
+  korrekt. Parametern har egen cache-rad.
+- Arkiveringen är sekventiell med flit: samma profil kan få många skrivningar i
+  rad, och en serie undviker låskonflikter i profilens `state.db`. Raderna
+  lämnar listan direkt när de är arkiverade.
+
 ## 0.6.0 - 2026-11-28
 
 - SessionView kan filtrera listan på **plattform**: en kryssruta per

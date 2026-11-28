@@ -486,7 +486,7 @@ function itemByLabel(node, label) {
   return collect(
     node,
     item =>
-      item.props?.disabled === false &&
+      item.props?.disabled !== true &&
       typeof item.props?.onSelect === 'function' &&
       flatText(item).includes(label)
   )[0]
@@ -675,6 +675,8 @@ assert.ok(english.includes('Today only'), 'engelsk dagsfilteretikett')
 assert.ok(english.includes('Show cron runs'), 'engelsk cron-etikett')
 assert.ok(english.includes('Platforms'), 'engelsk plattformsmeny')
 assert.ok(english.includes('All platforms'), 'engelsk alla-plattformar-rad')
+assert.ok(english.includes('Archive empty sessions'), 'engelsk städpost')
+assert.ok(english.includes('Show only Discord'), 'engelsk radfilter')
 assert.ok(english.includes('Newest first'), 'engelsk sortering')
 assert.ok(english.includes('Clear filter'), 'engelskt rensa-val')
 assert.equal(renderText(pane.data.tabTitle()).join(''), 'SessionView')
@@ -756,3 +758,220 @@ assert.match(source, /typeof host\?\.revealPane === 'function'/)
 // Inga mallrester kvar efter scaffoldingen.
 assert.doesNotMatch(source, /\{\{[A-Z_]+\}\}/)
 assert.doesNotMatch(source, /from '@\/(?!hermes\/plugin-sdk)/)
+
+// ── Städning: bulk-arkivering ───────────────────────────────────────────────
+// Svepning, arkiveringsserie och fönstergränser testas direkt via modulens
+// testyta; panelen själv har inte en stateful React i den här riggen.
+const { CleanupStrip, archiveMany, cleanupCutoff, cleanupTargets, collectForCleanup, onlyPlatformSources } =
+  pluginModule.namespace.__test
+
+const cleanupMenu = flatText(pane.render())
+for (const label of [
+  'Arkivera cron från i dag',
+  'Arkivera cron från 7 dagar',
+  'Arkivera cron från 30 dagar',
+  'Arkivera tomma sessioner'
+]) {
+  assert.ok(cleanupMenu.includes(label), `städposten "${label}" finns i menyn`)
+}
+assert.ok(cleanupMenu.includes('Visa bara Discord'), 'radmenyn kan filtrera på radens plattform')
+
+// Ett klick i menyn räknar. Ingenting arkiveras förrän bekräftelsen.
+const cronItem = itemByLabel(pane.render(), 'Arkivera cron från 7 dagar')
+calls.length = 0
+await cronItem.props.onSelect()
+const cronSweep = calls.filter(call => call.kind === 'rest').map(call => call.path)
+assert.ok(cronSweep.length >= 1, 'städningen sveper listan')
+assert.ok(
+  cronSweep.every(path => path.includes('sources=cron') && path.includes('min_messages=1')),
+  'cron sveps med källfilter'
+)
+assert.ok(
+  !calls.some(call => call.kind === 'request' && call.method === 'session.archive'),
+  'inget arkiveras före bekräftelse'
+)
+
+// Tomma sessioner kräver min_messages=0 och söks över alla källor.
+const emptyItem = itemByLabel(pane.render(), 'Arkivera tomma sessioner')
+calls.length = 0
+await emptyItem.props.onSelect()
+const emptySweep = calls.filter(call => call.kind === 'rest').map(call => call.path)
+assert.ok(emptySweep.some(path => path.includes('min_messages=0')), 'tomma sessioner hittas med min_messages=0')
+assert.ok(
+  emptySweep.every(path => path.includes('include_cron=1')),
+  'tomma söks även bland cron: en cron-körning utan meddelanden är också tom'
+)
+assert.ok(!emptySweep.some(path => path.includes('sources=')), 'tomma söks över alla källor')
+assert.ok(
+  !calls.some(call => call.kind === 'request' && call.method === 'session.archive'),
+  'fortfarande inget arkiverat'
+)
+
+// Fönstren: i dag är lokal midnatt, inte "24 timmar".
+const midnight = new Date()
+midnight.setHours(0, 0, 0, 0)
+assert.equal(cleanupCutoff('today'), midnight.getTime() / 1000, 'i dag = lokal midnatt')
+assert.ok(Math.abs(cleanupCutoff('week') - (Date.now() / 1000 - 7 * 86_400)) < 60, '7 dagar')
+assert.ok(Math.abs(cleanupCutoff('month') - (Date.now() / 1000 - 30 * 86_400)) < 60, '30 dagar')
+
+// Städningen rör aldrig en session som arbetar just nu.
+const midnightSec = midnight.getTime() / 1000
+const recentSec = Math.max(midnightSec + 1, Date.now() / 1000 - 60)
+const fixture = [
+  { id: 'aktiv', is_active: true, last_active: recentSec, message_count: 0 },
+  { id: 'tom', is_active: false, last_active: recentSec, message_count: 0 },
+  { id: 'prat', is_active: false, last_active: recentSec, message_count: 4 },
+  { id: 'igar', is_active: false, last_active: midnightSec - 60, message_count: 3 }
+]
+assert.deepEqual(
+  [...cleanupTargets(fixture, { kind: 'empty' })].map(row => row.id),
+  ['tom'],
+  'tomma sessioner: bara de utan meddelanden, aldrig en aktiv'
+)
+assert.deepEqual(
+  [...cleanupTargets(fixture, { kind: 'cron', window: 'today' })].map(row => row.id),
+  ['tom', 'prat'],
+  'i dag räknas från lokal midnatt, inte 24 timmar'
+)
+assert.deepEqual(
+  [...cleanupTargets(fixture, { kind: 'cron', window: 'week' })].map(row => row.id),
+  ['tom', 'prat', 'igar'],
+  'veckofönstret tar med gårdagen'
+)
+
+// Arkiveringsserien: en rad i taget, pin släpps först, fel räknas.
+const order = []
+const archivedAll = await archiveMany({
+  onProgress: () => {},
+  pin: row => order.push(`pin:${row.id}`),
+  request: row => {
+    order.push(`archive:${row.id}`)
+
+    return Promise.resolve({})
+  },
+  rows: [{ id: 'a' }, { id: 'b' }]
+})
+assert.deepEqual([...archivedAll.archived], ['a', 'b'], 'varje rad arkiveras')
+assert.equal(archivedAll.failed, 0, 'ingen rad misslyckades')
+assert.deepEqual(order, ['pin:a', 'archive:a', 'pin:b', 'archive:b'], 'pin släpps före arkivering')
+
+const partial = await archiveMany({
+  onProgress: () => {},
+  request: row => (row.id === 'b' ? Promise.reject(new Error('låst')) : Promise.resolve({})),
+  rows: [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+})
+assert.deepEqual([...partial.archived], ['a', 'c'], 'en misslyckad rad stoppar inte resten')
+assert.equal(partial.failed, 1, 'misslyckad rad räknas')
+
+const stopped = await archiveMany({
+  isCancelled: () => true,
+  onProgress: () => {},
+  request: () => {
+    throw new Error('ska inte köras')
+  },
+  rows: [{ id: 'a' }]
+})
+assert.deepEqual([...stopped.archived], [], 'avbruten städning arkiverar inget')
+assert.equal(stopped.failed, 0)
+
+// Svepningen paginerar tills sidan är kortare än limit, och har ett tak.
+plugin.register({
+  i18n: { register: () => () => {}, t: translate },
+  onDispose() {},
+  register: () => () => {},
+  registerMany() {},
+  rest: path => {
+    const offset = Number((path.match(/offset=(\d+)/) || [])[1] || 0)
+    const size = offset === 0 ? 500 : 3
+    const pageRows = Array.from({ length: size }, (_, index) => ({
+      id: `p${offset + index}`,
+      source: 'desktop'
+    }))
+
+    return Promise.resolve({ pinned: [], recents: pageRows, total: 503 })
+  }
+})
+const sweep = await collectForCleanup({ minMessages: 0 })
+assert.equal(sweep.pages, 2, 'sveper tills sidan är kortare än limit')
+assert.equal(sweep.rows.length, 503, 'varje rad en gång')
+assert.equal(sweep.capped, false, 'taket nåddes inte')
+
+// Bekräftelseraden: antal, fönster, att inget raderas, och en ärlig kvittens.
+const pressed = []
+const stripProps = {
+  onArchive: (rows, token) => pressed.push({ rows, token }),
+  onCancel: () => pressed.push({ cancel: true }),
+  t: translate
+}
+
+const confirmCron = CleanupStrip({
+  cleanup: { kind: 'cron', phase: 'confirm', rows: [{ id: 'cron-1' }], token: { cancelled: false }, window: 'week' },
+  ...stripProps
+})
+const confirmCronText = renderText(confirmCron).join(' | ')
+assert.ok(
+  confirmCronText.includes('Arkivera 1 cron-körning från de senaste 7 dagarna?'),
+  'bekräftelsen säger antal och fönster'
+)
+assert.ok(confirmCronText.includes('Meddelandena sparas'), 'bekräftelsen säger att inget raderas')
+
+const archiveButton = collect(
+  confirmCron,
+  node => node.type === 'button' && renderText(node).join('').includes('Arkivera')
+)[0]
+assert.ok(archiveButton, 'arkivera-knappen finns i bekräftelsen')
+archiveButton.props.onClick()
+assert.equal(pressed.length, 1, 'knappen arkiverar')
+assert.deepEqual(pressed[0].rows, [{ id: 'cron-1' }], 'knappen skickar exakt de räknade raderna')
+
+const confirmEmpty = CleanupStrip({
+  cleanup: { kind: 'empty', phase: 'confirm', rows: [{ id: 'a' }, { id: 'b' }], token: {} },
+  ...stripProps
+})
+assert.ok(
+  renderText(confirmEmpty).join(' ').includes('2 tomma sessioner'),
+  'tomma sessioner får eget tal'
+)
+
+const counting = CleanupStrip({
+  cleanup: { kind: 'empty', phase: 'counting', progress: { pages: 2, rows: 900 }, token: {} },
+  ...stripProps
+})
+assert.ok(renderText(counting).join(' | ').includes('Räknar'), 'räkningen syns')
+assert.ok(renderText(counting).join(' | ').includes('2 sidor, 900 rader'), 'räkningen visar fart')
+
+const done = CleanupStrip({ cleanup: { archived: 12, failed: 0, phase: 'done', token: {} }, ...stripProps })
+assert.ok(renderText(done).join(' ').includes('12 sessioner arkiverade'), 'kvittot säger hur många')
+assert.equal(
+  collect(done, node => node.type === 'button' && renderText(node).join('').includes('Arkivera')).length,
+  0,
+  'kvittot har ingen arkivera-knapp'
+)
+
+// Radmenyns plattformsfilter: en familj, och samma val igen släpper det.
+assert.deepEqual(
+  [...onlyPlatformSources({ handoff_platform: 'discord', source: 'desktop' }, { sources: null })],
+  ['discord'],
+  'handoff-raden filtrerar på ursprunget'
+)
+assert.equal(
+  onlyPlatformSources({ handoff_platform: 'discord', source: 'desktop' }, { sources: ['discord'] }),
+  null,
+  'samma plattform igen släpper filtret'
+)
+assert.deepEqual(
+  [...onlyPlatformSources({ source: 'gui' }, { sources: ['discord'] })],
+  ['desktop'],
+  'gui hör till Desktop-familjen'
+)
+
+store.delete(VIEW_KEY)
+rowMenu.props.onOnlyPlatform(recent)
+assert.deepEqual(
+  JSON.parse(store.get(VIEW_KEY)).sources,
+  ['discord'],
+  'radmenyn visar bara radens plattform'
+)
+rowMenu.props.onOnlyPlatform(recent)
+assert.equal(JSON.parse(store.get(VIEW_KEY)).sources, null, 'samma val igen visar alla plattformar')
+store.delete(VIEW_KEY)

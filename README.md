@@ -41,7 +41,8 @@ en sparad stängning och en sparad döljning innan panelen adopteras igen.
   (`GET /api/profiles/sessions` med `order=recent`, `profile=all`), och
   projicerar raderna till de fält panelen renderar. Inget skrivs i backend.
   `sources=<id[,id]>` begränsar svaret till de källorna; panelen använder det för
-  sitt eget cron-fönster.
+  sitt eget cron-fönster. `min_messages=0` tar även med sessioner utan
+  meddelanden, vilket städningen behöver för att räkna tomma trådar.
 - Panelen skriver pin/unpin via `host.sessions.pin` (samma store som radens
   ⇧-klick), samt arkivering och projektflytt via gateway-RPC:erna
   `session.archive` respektive `session.workspace.move` — samma anrop som
@@ -67,8 +68,10 @@ för sig.
   **Öppna i eget fönster**.
 - Hovring visar en pin-knapp; pinnade rader visar den alltid.
 - Högerklick (eller menytangenten) ger radmenyn: pinna/avpinna, flytta till
-  projekt (profilens projekt via `projects.list`) och arkivera. Arkiverad rad
-  lämnar listan direkt; en misslyckad arkivering tar tillbaka den.
+  projekt (profilens projekt via `projects.list`), **Visa bara \<plattform\>**
+  och arkivera. Arkiverad rad lämnar listan direkt; en misslyckad arkivering tar
+  tillbaka den. **Visa bara** filtrerar listan till radens plattformsfamilj;
+  samma val igen släpper filtret.
 - Panelen pollar bara medan fliken är synlig (20 s), och hämtar om direkt när
   den blir synlig igen.
 - Cron-körningar är undantagna som standard (`include_cron=0`) eftersom de har
@@ -107,6 +110,36 @@ räknaren visar `visade/total`, och ett klick på chipen rensar vyn. Filtret arb
 på de rader som redan hämtats — det ändrar inget i backend, hämtningsfönstret
 eller pollintervallet, med ett undantag: cron-krysset styr om cron-fönstret
 hämtas alls. Olästa rader har fetare titel även utan filter.
+
+### Bulk-arkivering och städning
+
+Vyns meny har fyra städposter:
+
+- **Arkivera cron från i dag**, **… från 7 dagar**, **… från 30 dagar**: cron-körningar
+  med minst ett meddelande, fönsterfiltrerade på senaste aktivitet. "I dag" räknas
+  från lokal midnatt, inte 24 timmar bakåt.
+- **Arkivera tomma sessioner**: sessioner som startats men aldrig fick ett
+  meddelande (`message_count = 0`), i alla profiler och alla källor, även cron.
+
+Ett klick **räknar** först: panelen sveper hela listan i 500-radssidor med
+`fresh=1` (inte bara det som syns), högst 12 sidor, och visar en bekräftelserad
+ovanför listan med exakt antal. Ingenting arkiveras förrän du trycker
+**Arkivera** i den raden. Under arbetet visas hur många som blivit klara, och
+**Avbryt** stoppar mellan två rader. Kvittot säger hur många som arkiverades och
+hur många som inte gick, och stängs av sig själv efter sex sekunder.
+
+Två saker att veta:
+
+- Sessioner som arbetar just nu lämnas alltid utanför. Att arkivera en pågående
+  körning gömmer den under fötterna på sig själv.
+- Arkivering är **inte** radering. Meddelandena ligger kvar; raden flyttas bara
+  ur listan och går att hitta igen via arkivet. Arkiveringen går genom appens
+  egen dörr `session.archive`, en rad i taget, så en serie på hundratals rader
+  inte låser profilens `state.db`.
+
+Räkningen av tomma sessioner sveper allt och tar därför cirka 20 sekunder i en
+profil med några tusen sessioner. Det är ett medvetet byte: en snabb räkning på
+bara det som syns skulle ge fel antal i bekräftelsen.
 
 ### Om fliken försvinner
 

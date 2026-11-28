@@ -211,6 +211,35 @@ class PluginApiTests(unittest.TestCase):
 
         self.assertEqual(calls, [None, "cron"], "källfiltret får egen cache-rad")
 
+    def test_sessions_route_can_include_empty_sessions(self):
+        seen = {}
+
+        def aggregator(**kwargs):
+            seen.update(kwargs)
+
+            return {"sessions": [row("tom", last_active=5, message_count=0)], "total": 1}
+
+        namespace = load_module(aggregator)
+        result = namespace["sessions"](
+            limit=500, offset=0, include_cron=False, fresh=True, min_messages=0
+        )
+
+        self.assertEqual(seen["min_messages"], 0)
+        self.assertEqual([item["id"] for item in result["recents"]], ["tom"])
+
+    def test_sessions_route_defaults_to_one_message(self):
+        seen = {}
+
+        def aggregator(**kwargs):
+            seen.update(kwargs)
+
+            return {"sessions": [], "total": 0}
+
+        namespace = load_module(aggregator)
+        namespace["sessions"](limit=10, offset=0, include_cron=False, fresh=True)
+
+        self.assertEqual(seen["min_messages"], 1, "standardvyn tar aldrig med tomma sessioner")
+
     def test_sessions_route_reports_a_failed_aggregation(self):
         def aggregator(**kwargs):
             raise RuntimeError("db trasig")

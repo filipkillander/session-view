@@ -608,10 +608,14 @@ function ageSeconds(row, nowMs = Date.now()) {
 function statusOf(row, live, nowMs = Date.now()) {
   const id = String(row?.id || '')
   const hit = live?.get?.(id) || live?.get?.(durableId(row)) || null
+  const liveStatus = hit?.status === 'starting' ? 'working' : hit?.status
 
-  let status = hit?.status === 'starting' ? 'working' : hit?.status || row?.turn || null
-  if (status !== 'waiting' && status !== 'working' && status !== 'stalled') status = null
+  // Gatewayn vet bäst: den ser den pågående turen och en fråga som håller den.
+  // Ett långt verktygsanrop skriver inget nytt meddelande, så tystnaden får
+  // aldrig nedgradera ett svar som faktiskt säger `working`.
+  if (liveStatus === 'waiting' || liveStatus === 'working') return liveStatus
 
+  let status = row?.turn === 'working' || row?.turn === 'stalled' ? row.turn : null
   if (status === 'working' && ageSeconds(row, nowMs) >= STALL_SECONDS) status = 'stalled'
 
   return status

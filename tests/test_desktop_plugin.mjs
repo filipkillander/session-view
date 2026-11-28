@@ -1126,6 +1126,11 @@ assert.equal(
   'ett väntande svar vinner över tystnaden'
 )
 assert.equal(statusOf({ ...fresh, turn: 'working' }, new Map([['s1', { status: 'starting' }]]), nowMs), 'working')
+assert.equal(
+  statusOf({ ...quiet, turn: 'working' }, new Map([['s2', { status: 'working' }]]), nowMs),
+  'working',
+  'ett långt verktygsanrop är fortfarande Arbetar, inte Tyst'
+)
 assert.equal(statusOf(fresh, new Map(), nowMs), null, 'en rad utan tur har ingen etikett')
 
 assert.equal(needsAnswer({ kanban: { waiting: 2 } }, null), true, 'ett kort som väntar räcker')

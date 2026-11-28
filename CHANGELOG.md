@@ -22,8 +22,9 @@ All notable changes follow Semantic Versioning.
 - **Bulk-arkivering av tomma sessioner**: sessioner som startats men aldrig fick
   ett meddelande. De hittas genom att svepa med `min_messages=0` och
   `include_cron=1` (en cron-körning utan meddelanden är också en tom tråd), och
-  kräver därför ett svep över hela listan: räkningen tar cirka 20 sekunder i en
-  aktiv profil och visas med sidoräknare medan den pågår.
+  kräver därför ett svep över hela listan: räkningen tar cirka tio sekunder i en
+  aktiv profil och visas med sidoräknare medan den pågår. Uppmätt i Lumi-profilen
+  hösten 2026: 199 tomma trådar på fem sidor.
 - **Filtrera på en plattform från raden**: radmenyn har **Visa bara \<plattform\>**
   som filtrerar listan till radens plattformsfamilj, och samma val igen släpper
   filtret. Plattformsfiltret i vyns meny finns kvar oförändrat.

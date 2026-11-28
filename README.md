@@ -137,7 +137,7 @@ Två saker att veta:
   egen dörr `session.archive`, en rad i taget, så en serie på hundratals rader
   inte låser profilens `state.db`.
 
-Räkningen av tomma sessioner sveper allt och tar därför cirka 20 sekunder i en
+Räkningen av tomma sessioner sveper allt och tar därför cirka tio sekunder i en
 profil med några tusen sessioner. Det är ett medvetet byte: en snabb räkning på
 bara det som syns skulle ge fel antal i bekräftelsen.
 

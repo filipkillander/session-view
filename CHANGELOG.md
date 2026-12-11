@@ -4,6 +4,24 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.9.1 - 2026-12-11
+
+- **Panelen fungerar igen mot nuvarande Hermes-kärna.** Kärnan ändrade
+  `get_profiles_sessions` den 7 december: rutten tar `request` som första
+  parameter och svarar en serialiserad `Response` med ETag i stället för en
+  dict. Backend anropade den med bara nyckelord och fick
+  `TypeError: missing 1 required positional argument: 'request'`, vilket
+  panelen såg som `500 Session aggregation failed: TypeError`.
+  `dashboard/plugin_api.py` anropar nu rutten genom en liten adapter som
+  skickar `request=None` när kärnan kräver den (ingen request finns att matcha
+  i en anropslös väg), läser tillbaka JSON-kroppen och löser upp kärnans
+  `Query(...)`-defaults, så ett oupplöst `Query`-objekt aldrig når kärnans
+  jämförelser. Båda kärnformerna fungerar; ingen kärnändring krävs.
+- Två regressionstester låser formerna: request-först med ETag-body, och
+  upplösta query-defaults. `tests/test_desktop_plugin.mjs` säger nu till om
+  `--experimental-vm-modules` saknas i stället för att falla på
+  `vm.SyntheticModule is not a constructor`.
+
 ## 0.9.0 - 2026-11-28
 
 - **Sessioner som behöver dig hamnar överst**: en session som väntar på ett svar

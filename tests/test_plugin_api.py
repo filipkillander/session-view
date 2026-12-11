@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
 import tempfile
@@ -261,6 +262,51 @@ class PluginApiTests(unittest.TestCase):
             namespace["sessions"](limit=10, offset=0, include_cron=False, fresh=True)
 
         self.assertEqual(caught.exception.status_code, 503)
+
+    def test_sessions_route_reads_the_request_first_core_shape(self):
+        """Kärnan tar request först och svarar en serialiserad ETag-body."""
+        seen = {}
+        payload = json.dumps({
+            "sessions": [row("a", last_active=1)],
+            "total": 1,
+            "profile_totals": {"lumi": 1},
+            "errors": [],
+        }).encode("utf-8")
+
+        def aggregator(request, **kwargs):
+            seen["request"] = request
+            seen.update(kwargs)
+
+            return types.SimpleNamespace(body=payload, status_code=200)
+
+        namespace = load_module(aggregator)
+        result = namespace["sessions"](limit=10, offset=0, include_cron=False, fresh=True)
+
+        self.assertIsNone(seen["request"], "en anropslös väg har ingen request att matcha")
+        self.assertEqual([item["id"] for item in result["recents"]], ["a"])
+        self.assertEqual(result["total"], 1)
+
+    def test_sessions_route_resolves_core_query_defaults(self):
+        """Ett oupplöst Query()-default får aldrig nå kärnans jämförelser."""
+        seen = {}
+
+        class QueryDefault:
+            __module__ = "fastapi.params"
+
+            def __init__(self, default):
+                self.default = default
+
+        def aggregator(request, max_messages=QueryDefault(None), **kwargs):
+            seen["request"] = request
+            seen["max_messages"] = max_messages
+
+            return {"sessions": [], "total": 0}
+
+        namespace = load_module(aggregator)
+        namespace["sessions"](limit=10, offset=0, include_cron=False, fresh=True)
+
+        self.assertIsNone(seen["request"])
+        self.assertIsNone(seen["max_messages"], "Query(None) ska skickas som None")
 
 
 def load_enrich():

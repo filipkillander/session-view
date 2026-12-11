@@ -16,6 +16,8 @@ loading (the Desktop half still registers its pane and surfaces the error).
 from __future__ import annotations
 
 import importlib.util
+import inspect
+import json
 import re
 import sys
 import time
@@ -107,6 +109,59 @@ def _number(value: object) -> float:
         return 0.0
 
 
+def _resolved_default(value: object) -> object:
+    """A FastAPI parameter default (``Query(...)`` & co) as the value it wraps.
+
+    FastAPI only resolves those wrappers for a registered route. A caller that
+    invokes the handler in-process gets the object itself, and the aggregation
+    body compares against it — ``int <= Query`` is a ``TypeError`` per profile,
+    which reads as "every profile failed" rather than as a broken route.
+    """
+    if type(value).__module__.split(".")[0] == "fastapi" and hasattr(value, "default"):
+        return getattr(value, "default")
+    return value
+
+
+def aggregation_payload(route, **kwargs) -> dict[str, object]:
+    """Call the core aggregation route and return its payload as a dict.
+
+    Hermes ships this route in two shapes and both must stay readable here: the
+    original handler (keyword arguments only, a plain dict back) and, since the
+    ETag work of 2026-12-07, a handler that takes the Starlette request first
+    and answers a serialized response with a content ETag. An in-process call
+    has no request and no conditional header to match, so it passes ``None``
+    and decodes the body again; asking for a dict keeps the route working on
+    either runtime instead of pinning it to one core revision.
+    """
+    try:
+        parameters = inspect.signature(route).parameters
+    except (TypeError, ValueError):  # pragma: no cover - exotic callables
+        parameters = {}
+
+    required_request = parameters.get("request")
+    if required_request is not None and required_request.default is inspect.Parameter.empty:
+        kwargs = {"request": None, **kwargs}
+
+    for name, parameter in parameters.items():
+        if name in kwargs or parameter.default is inspect.Parameter.empty:
+            continue
+        resolved = _resolved_default(parameter.default)
+        if resolved is not parameter.default:
+            kwargs[name] = resolved
+
+    answer = route(**kwargs)
+    body = getattr(answer, "body", answer)
+    if isinstance(body, (bytes, bytearray)):
+        body = json.loads(bytes(body).decode("utf-8"))
+
+    if not isinstance(body, dict):
+        raise TypeError(
+            f"aggregation route answered {type(answer).__name__}, not a session payload"
+        )
+
+    return body
+
+
 def project_row(row: dict[str, object]) -> dict[str, object]:
     """Trim one aggregated session row to what the pane renders, safely typed."""
     projected: dict[str, object] = {}
@@ -183,7 +238,8 @@ def _collect(
         ) from error
 
     try:
-        payload = get_profiles_sessions(
+        payload = aggregation_payload(
+            get_profiles_sessions,
             limit=limit,
             offset=offset,
             min_messages=min_messages,
@@ -203,7 +259,12 @@ def _collect(
             detail=f"Session aggregation failed: {type(error).__name__}",
         ) from error
 
-    rows = [project_row(row) for row in (payload.get("sessions") or []) if isinstance(row, dict)]
+    session_rows = payload.get("sessions")
+    rows = [
+        project_row(row)
+        for row in (session_rows if isinstance(session_rows, list) else [])
+        if isinstance(row, dict)
+    ]
 
     # Live context (turn lease, subagents, open kanban cards) is read from disk,
     # best-effort: nothing here may take the session list down with it.

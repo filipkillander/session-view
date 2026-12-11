@@ -30,6 +30,10 @@ const context = vm.createContext({
 })
 
 function synthetic(identifier, names, initialize) {
+  if (typeof vm.SyntheticModule !== 'function') {
+    throw new Error('vm.SyntheticModule saknas: kör med --experimental-vm-modules (scripts/verify.sh gör det)')
+  }
+
   return new vm.SyntheticModule(names, function () { initialize(this) }, { context, identifier })
 }
 

@@ -59,7 +59,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'all-sessions'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '0.9.2'
+const VERSION = '0.9.3'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -218,6 +218,11 @@ const MESSAGES = {
     cleanupArchive: 'Archive',
     cleanupCancel: 'Cancel',
     cleanupCapped: 'The scan stopped at its ceiling, so a few older ones may remain.',
+    cleanupCategory: 'Archive a category',
+    cleanupCategoryKanban: 'Kanban',
+    cleanupCategoryNone: 'Nothing to archive by category',
+    cleanupConfirmCategory: (count, label) =>
+      `Archive ${count} ${label} session${count === 1 ? '' : 's'}?`,
     cleanupConfirmCron: (count, window) =>
       `Archive ${count} cron run${count === 1 ? '' : 's'} from ${window}?`,
     cleanupConfirmEmpty: count =>
@@ -323,6 +328,11 @@ const MESSAGES = {
     cleanupArchive: 'Arkivera',
     cleanupCancel: 'Avbryt',
     cleanupCapped: 'Sökningen stannade vid taket, så några äldre kan återstå.',
+    cleanupCategory: 'Arkivera en kategori',
+    cleanupCategoryKanban: 'Kanban',
+    cleanupCategoryNone: 'Inget att arkivera per kategori',
+    cleanupConfirmCategory: (count, label) =>
+      `Arkivera ${count} ${label}-${count === 1 ? 'session' : 'sessioner'}?`,
     cleanupConfirmCron: (count, window) =>
       `Arkivera ${count} ${count === 1 ? 'cron-körning' : 'cron-körningar'} från ${window}?`,
     cleanupConfirmEmpty: count =>
@@ -778,15 +788,48 @@ function cleanupWindowLabel(windowId, t) {
  * utanför: att arkivera en pågående körning gömmer den under fötterna på sig
  * själv. Cron fönsterfiltreras på senaste aktivitet, tomma på meddelandecount.
  */
-function cleanupTargets(rows, { kind, window: windowId }) {
+function cleanupTargets(rows, { category, kind, window: windowId }) {
   const cutoff = cleanupCutoff(windowId)
 
   return rows.filter(row => {
     if (row?.is_active === true) return false
+    if (kind === 'category') {
+      // En kategori är antingen en källfamilj (cron, desktop, cli, discord,
+      // photon, api, webhook …) eller de sessioner som har kanban-kort.
+      // Kanban är ingen källa, det är ett tillstånd på raden.
+      if (category === 'kanban') return Number(row?.kanban || 0) > 0
+
+      return familyOf(row) === category
+    }
     if (kind === 'cron') return Number(row?.last_active || 0) >= cutoff
 
     return Number(row?.message_count || 0) === 0
   })
+}
+
+/** Etiketten för en städad kategori. Kanban är ingen källfamilj, så den har
+ *  en egen sträng; allt annat läses ur plattformsetiketterna. */
+function categoryLabel(category, t) {
+  return category === 'kanban' ? t('cleanupCategoryKanban') : platformLabel(category, t)
+}
+
+/**
+ * Kategorierna som går att arkivera i ett svep, med antal rader var. Byggs ur
+ * listan som redan är hämtad, så menyn kan aldrig erbjuda en tom kategori.
+ */
+function cleanupCategories(rows, t) {
+  const counts = new Map()
+
+  for (const row of rows) {
+    if (row?.is_active === true) continue
+    const id = familyOf(row)
+    counts.set(id, (counts.get(id) || 0) + 1)
+    if (Number(row?.kanban || 0) > 0) counts.set('kanban', (counts.get('kanban') || 0) + 1)
+  }
+
+  return [...counts.entries()]
+    .map(([id, count]) => ({ count, id, label: categoryLabel(id, t) }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'sv'))
 }
 
 /**
@@ -970,7 +1013,7 @@ function CheckMark() {
  * och på båda sektionsrubrikerna, så ett högerklick var som helst på listans
  * rubriker öppnar den. Valen sparas per maskin.
  */
-function ViewMenu({ families, onChange, onCleanup, onClear, onToggleFamily, t, view }) {
+function ViewMenu({ categories, families, onChange, onCleanup, onClear, onToggleFamily, t, view }) {
   const sortItem = (id, label) =>
     jsx(
       ContextMenuItem,
@@ -1029,6 +1072,26 @@ function ViewMenu({ families, onChange, onCleanup, onClear, onToggleFamily, t, v
         })
       },
       family.id
+    )
+
+  /** En arkiverbar kategori med sitt radantal, så man ser vad ett klick tar. */
+  const categoryItem = category =>
+    jsx(
+      ContextMenuItem,
+      {
+        onSelect: () => onCleanup({ category: category.id, kind: 'category' }),
+        children: jsxs('span', {
+          className: 'flex w-full items-center justify-between gap-3',
+          children: [
+            jsx('span', { className: 'truncate', children: category.label }),
+            jsx('span', {
+              className: 'shrink-0 text-[0.6875rem] text-(--ui-text-quaternary)',
+              children: String(category.count)
+            })
+          ]
+        })
+      },
+      `cleanup-category-${category.id}`
     )
 
   return jsxs(ContextMenuContent, {
@@ -1124,12 +1187,32 @@ function ViewMenu({ families, onChange, onCleanup, onClear, onToggleFamily, t, v
       cleanupItem(t('cleanupCronToday'), () => onCleanup({ kind: 'cron', window: 'today' }), 'cleanup-today'),
       cleanupItem(t('cleanupCronWeek'), () => onCleanup({ kind: 'cron', window: 'week' }), 'cleanup-week'),
       cleanupItem(t('cleanupCronMonth'), () => onCleanup({ kind: 'cron', window: 'month' }), 'cleanup-month'),
-      cleanupItem(t('cleanupEmpty'), () => onCleanup({ kind: 'empty' }), 'cleanup-empty')
+      cleanupItem(t('cleanupEmpty'), () => onCleanup({ kind: 'empty' }), 'cleanup-empty'),
+      jsx(ContextMenuSeparator, {}),
+      jsxs(ContextMenuSub, {
+        children: [
+          jsx(ContextMenuSubTrigger, {
+            children: jsxs('span', {
+              className: 'flex items-center gap-2',
+              children: [
+                jsx(Codicon, { name: 'archive', size: '0.8125rem' }),
+                jsx('span', { children: t('cleanupCategory') })
+              ]
+            })
+          }),
+          jsx(ContextMenuSubContent, {
+            className: 'w-56',
+            children: categories.length
+              ? categories.map(categoryItem)
+              : jsx(ContextMenuItem, { disabled: true, children: t('cleanupCategoryNone') })
+          })
+        ]
+      })
     ]
   })
 }
 
-function SectionLabel({ children, count, families, onChange, onCleanup, onClear, onToggleFamily, t, tone, view }) {
+function SectionLabel({ categories, children, count, families, onChange, onCleanup, onClear, onToggleFamily, t, tone, view }) {
   // "Behöver dig" bär samma varma färg som radens etikett; övriga sektioner
   // använder temaaccenten som appens egna sektionsrubriker.
   const attention = tone === 'attention'
@@ -1164,7 +1247,7 @@ function SectionLabel({ children, count, families, onChange, onCleanup, onClear,
           ]
         })
       }),
-      jsx(ViewMenu, { families, onChange, onCleanup, onClear, onToggleFamily, t, view })
+      jsx(ViewMenu, { categories, families, onChange, onCleanup, onClear, onToggleFamily, t, view })
     ]
   })
 }
@@ -1544,7 +1627,12 @@ function CleanupStrip({ cleanup, onArchive, onCancel, t }) {
   const counting = cleanup.phase === 'counting'
   const running = cleanup.phase === 'running'
   const busy = counting || running
-  const label = cleanup.kind === 'cron' ? cleanupWindowLabel(cleanup.window, t) : t('cleanupEmpty')
+  const label =
+    cleanup.kind === 'cron'
+      ? cleanupWindowLabel(cleanup.window, t)
+      : cleanup.kind === 'category'
+        ? categoryLabel(cleanup.category, t)
+        : t('cleanupEmpty')
 
   let body = ''
   let detail = null
@@ -1568,7 +1656,9 @@ function CleanupStrip({ cleanup, onArchive, onCancel, t }) {
     body = count
       ? cleanup.kind === 'cron'
         ? t('cleanupConfirmCron', count, label)
-        : t('cleanupConfirmEmpty', count)
+        : cleanup.kind === 'category'
+          ? t('cleanupConfirmCategory', count, label)
+          : t('cleanupConfirmEmpty', count)
       : t('cleanupNone')
     detail = count
       ? [t('cleanupKeeps'), cleanup.capped ? t('cleanupCapped') : null].filter(Boolean).join(' ')
@@ -1745,6 +1835,10 @@ function Pane() {
       .sort((a, b) => a.label.localeCompare(b.label, 'sv'))
   }, [allRows, t])
 
+  /** Kategorierna som går att arkivera i ett svep. Samma lista som menyn visar
+   *  räknas ur de rader som redan är hämtade, så antalet stämmer med det man ser. */
+  const categories = useMemo(() => cleanupCategories(allRows, t), [allRows, t])
+
   // Följ fokus: när en annan session öppnas i fönstret scrollar listan fram
   // dess rad om den ligger utanför det synliga fältet. Bara en gång per
   // fokusbyte, så en lista man själv scrollat i stannar där den är.
@@ -1810,10 +1904,10 @@ function Pane() {
    */
   const startCleanup = useCallback(async request => {
     const token = { cancelled: false }
-    const { kind, window: windowId } = request
+    const { category, kind, window: windowId } = request
     const progress = { pages: 0, rows: 0 }
 
-    setCleanup({ kind, phase: 'counting', progress, token, window: windowId })
+    setCleanup({ category, kind, phase: 'counting', progress, token, window: windowId })
 
     const onProgress = next => {
       if (!token.cancelled) {
@@ -1825,10 +1919,13 @@ function Pane() {
       const sweep =
         kind === 'cron'
           ? await collectForCleanup({ isCancelled: () => token.cancelled, minMessages: 1, onProgress, sources: 'cron' })
-          : // Tomma sessioner finns i alla källor, även cron: en cron-körning
-            // som aldrig fick ett meddelande är också en tom tråd. Därför
-            // include_cron här, annars skulle de 179 tomma cron-raderna i en
-            // aktiv profil aldrig hittas.
+          : // Tomma sessioner och kategorier finns i alla källor, även cron: en
+            // cron-körning som aldrig fick ett meddelande är också en tom tråd,
+            // och en kategori ska räknas över hela listan. Därför `include_cron`
+            // här, annars skulle de tomma cron-raderna i en aktiv profil aldrig
+            // hittas. Kategorin filtreras i `cleanupTargets`, inte i anropet:
+            // källfamiljen `cli` består av flera råa källor (cli, local, tui)
+            // som ett `sources=`-filter inte fångar.
             await collectForCleanup({
               includeCron: true,
               isCancelled: () => token.cancelled,
@@ -1838,11 +1935,11 @@ function Pane() {
 
       if (token.cancelled || sweep.cancelled) return
 
-      const rows = cleanupTargets(sweep.rows, { kind, window: windowId })
+      const rows = cleanupTargets(sweep.rows, { category, kind, window: windowId })
 
-      setCleanup({ capped: sweep.capped === true, kind, phase: 'confirm', rows, token, window: windowId })
+      setCleanup({ capped: sweep.capped === true, category, kind, phase: 'confirm', rows, token, window: windowId })
     } catch (error) {
-      if (!token.cancelled) setCleanup({ error, kind, phase: 'error', token, window: windowId })
+      if (!token.cancelled) setCleanup({ category, error, kind, phase: 'error', token, window: windowId })
     }
   }, [])
 
@@ -2097,6 +2194,7 @@ function Pane() {
                 })
               }),
               jsx(ViewMenu, {
+                categories,
                 families,
                 onChange: setView,
                 onCleanup: startCleanup,
@@ -2161,6 +2259,7 @@ function Pane() {
                   jsx(SectionLabel, {
                     children: t('attention'),
                     count: rows.attention.length,
+                    categories,
                     families,
                     onChange: setView,
                     onCleanup: startCleanup,
@@ -2182,6 +2281,7 @@ function Pane() {
                   jsx(SectionLabel, {
                     children: t('pinned'),
                     count: rows.pinned.length,
+                    categories,
                     families,
                     onChange: setView,
                     onCleanup: startCleanup,
@@ -2202,6 +2302,7 @@ function Pane() {
                   jsx(SectionLabel, {
                     children: t('recents'),
                     count: rows.recents.length,
+                    categories,
                     families,
                     onChange: setView,
                     onCleanup: startCleanup,
@@ -2249,6 +2350,37 @@ function revealPane() {
   if (typeof host?.revealPane === 'function') {
     host.revealPane(PANE_ID)
   }
+}
+
+/** Appens egen chattlista. Panelen ligger som flik i samma grupp, så den här
+ *  id:n är vägen tillbaka. */
+const CHAT_PANE_ID = 'sessions'
+
+/**
+ * ⌘⇧E växlar i stället för att bara visa. `paneVisibility` svarar sant när
+ * panelen är den AKTIVA fliken i sin grupp (inte bara o-hidden), så ett tryck
+ * när panelen står framme går tillbaka till chatten och nästa tryck tar fram
+ * panelen igen. Finns inte API:t i en äldre desktop behåller kommandot det
+ * gamla beteendet: visa panelen.
+ */
+function togglePane() {
+  if (typeof host?.paneVisibility === 'function') {
+    let visible = false
+
+    try {
+      visible = Boolean(host.paneVisibility(PANE_ID)?.get?.())
+    } catch {
+      /* en trasig visibility-atom får inte blockera visningen */
+      visible = false
+    }
+
+    if (visible) {
+      host.revealPane(CHAT_PANE_ID)
+      return
+    }
+  }
+
+  revealPane()
 }
 
 /**
@@ -2329,6 +2461,8 @@ export default {
     })
 
     // Tangentbord och kommandopalett: samma dörr som zonmenyns visa/dölj.
+    // Tangenten VÄXLAR mellan chatten och panelen, eftersom de delar grupp;
+    // palettraden visar panelen (ett "gå till" ska inte gömma den man söker).
     // Fliken är hideOnly och kan döljas på en maskin; kommandot tar alltid
     // tillbaka den. `action` ger ⌘K-raden appens live-kombo som ledtråd.
     ctx.register({
@@ -2339,7 +2473,7 @@ export default {
         category: 'view',
         label: 'SessionView',
         defaults: ['mod+shift+e'],
-        run: revealPane
+        run: togglePane
       }
     })
 
@@ -2372,8 +2506,10 @@ export const __test = {
   StatusFlag,
   applyView,
   archiveMany,
+  cleanupCategories,
   cleanupCutoff,
   cleanupTargets,
+  categoryLabel,
   collectForCleanup,
   familyOf,
   groupRows,

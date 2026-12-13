@@ -4,6 +4,24 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.9.3 - 2026-12-14
+
+- **Arkivera en hel kategori i ett svep.** Vy-menyn har en ny undermeny
+  "Arkivera en kategori" som listar de källfamiljer som faktiskt finns i
+  listan — cron, desktop, cli, discord, photon, api, webhook — plus `Kanban`
+  för de sessioner som har kort. Antalet per kategori står bredvid, och
+  ingenting arkiveras förrän bekräftelsen i panelen. Kategorin filtreras i
+  `cleanupTargets`, inte i API-anropet: familjen `cli` består av flera råa
+  källor (`cli`, `local`, `tui`) som ett `sources=`-filter inte fångar. En rad
+  som arbetar just nu lämnas alltid utanför, i varje kategori.
+- **⌘⇧E växlar mellan chatten och panelen.** Tangenten var kopplad till
+  `revealPane`, som bara visar; nu läser den `host.paneVisibility` — sant
+  endast när panelen är den aktiva fliken — och går tillbaka till appens
+  chattlista när panelen redan står framme. Kommandopalettens rad behåller
+  `revealPane`: ett "gå till" ska inte gömma det man söker.
+- Nya tester låser familjemappningen (`local`/`tui` → `cli`), kanban-kategorin,
+  att en aktiv rad aldrig arkiveras och att menyn räknar varje familj en gång.
+
 ## 0.9.2 - 2026-12-13
 
 - **⌘⇧E visar panelen direkt i stället för bakom appens Chats.** Panelen

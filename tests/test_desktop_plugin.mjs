@@ -880,15 +880,24 @@ assert.doesNotMatch(source, /from '@\/(?!hermes\/plugin-sdk)/)
 // ── Städning: bulk-arkivering ───────────────────────────────────────────────
 // Svepning, arkiveringsserie och fönstergränser testas direkt via modulens
 // testyta; panelen själv har inte en stateful React i den här riggen.
-const { CleanupStrip, archiveMany, cleanupCutoff, cleanupTargets, collectForCleanup, onlyPlatformSources } =
-  pluginModule.namespace.__test
+const {
+  CleanupStrip,
+  archiveMany,
+  categoryLabel,
+  cleanupCategories,
+  cleanupCutoff,
+  cleanupTargets,
+  collectForCleanup,
+  onlyPlatformSources
+} = pluginModule.namespace.__test
 
 const cleanupMenu = flatText(pane.render())
 for (const label of [
   'Arkivera cron från i dag',
   'Arkivera cron från 7 dagar',
   'Arkivera cron från 30 dagar',
-  'Arkivera tomma sessioner'
+  'Arkivera tomma sessioner',
+  'Arkivera en kategori'
 ]) {
   assert.ok(cleanupMenu.includes(label), `städposten "${label}" finns i menyn`)
 }
@@ -956,6 +965,40 @@ assert.deepEqual(
   ['tom', 'prat', 'igar'],
   'veckofönstret tar med gårdagen'
 )
+
+// Kategoriarkivering: en källfamilj i taget, eller raderna med kanban-kort.
+const categoryFixture = [
+  { id: 'cron1', is_active: false, kanban: 0, message_count: 3, source: 'cron' },
+  { id: 'gui1', is_active: false, kanban: 2, message_count: 5, source: 'gui' },
+  { id: 'local1', is_active: false, kanban: 0, message_count: 1, source: 'local' },
+  { id: 'tui1', is_active: false, kanban: 1, message_count: 1, source: 'tui' },
+  { id: 'discord1', is_active: false, kanban: 0, message_count: 9, source: 'discord' },
+  { id: 'busy', is_active: true, kanban: 4, message_count: 2, source: 'cron' }
+]
+assert.deepEqual(
+  [...cleanupTargets(categoryFixture, { category: 'cli', kind: 'category' })].map(row => row.id),
+  ['local1', 'tui1'],
+  'cli-familjen räknar både local och tui, aldrig en aktiv rad'
+)
+assert.deepEqual(
+  [...cleanupTargets(categoryFixture, { category: 'kanban', kind: 'category' })].map(row => row.id),
+  ['gui1', 'tui1'],
+  'kanban-kategorin är rader med kort, inte en källa'
+)
+assert.deepEqual(
+  [...cleanupTargets(categoryFixture, { category: 'discord', kind: 'category' })].map(row => row.id),
+  ['discord1'],
+  'en ensam källfamilj'
+)
+
+const categoryCounts = cleanupCategories(categoryFixture, key => key)
+assert.deepEqual(
+  Object.fromEntries(categoryCounts.map(entry => [entry.id, entry.count])),
+  { cli: 2, cron: 1, desktop: 1, discord: 1, kanban: 2 },
+  'menyn räknar varje familj en gång, kanban som eget tillstånd'
+)
+assert.ok(categoryCounts.every(entry => typeof entry.label === 'string' && entry.label.length > 0), 'varje kategori har en etikett')
+assert.equal(categoryLabel('kanban', key => key), 'cleanupCategoryKanban', 'kanban har en egen etikettnyckel')
 
 // Arkiveringsserien: en rad i taget, pin släpps först, fel räknas.
 const order = []

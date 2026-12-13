@@ -4,6 +4,20 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.9.2 - 2026-12-13
+
+- **⌘⇧E visar panelen direkt i stället för bakom appens Chats.** Panelen
+  adopterades som en egen vänsterkolumn bredvid appens sessionspanel, och
+  `host.revealPane` frontar bara inom panelens egen grupp — därför hände
+  ingenting förrän Chats fälldes manuellt. Registreringen bär nu
+  `dock: { pane: 'sessions', pos: 'center', enforce: true }`, så fliken
+  landar i appens egen sessionsgrupp och reveal byter aktiv flik. `enforce`
+  behövs eftersom bara saknade paneler adopteras: ett redan sparat
+  layoutläge hade annars behållit den gamla placeringen. Ingen app-ändring,
+  ingen panel vi inte äger rörs.
+- `VERSION` i desktop-halvan följer nu samma version som paketet, så
+  engångs-healen visar fliken en gång efter uppdateringen.
+
 ## 0.9.1 - 2026-12-11
 
 - **Panelen fungerar igen mot nuvarande Hermes-kärna.** Kärnan ändrade

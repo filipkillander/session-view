@@ -59,7 +59,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'all-sessions'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '0.8.0'
+const VERSION = '0.9.2'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -2305,6 +2305,16 @@ export default {
       title: longTitle(),
       data: {
         placement: 'left',
+        // Fliken hör hemma i appens egen sessionsgrupp. Utan dock-hinten
+        // adopteras panelen som en egen vänsterkolumn och hamnar bakom
+        // appens Chats-panel: `revealPane` frontar bara inom panelens egen
+        // grupp, så ⌘⇧E såg ut att inte göra något. `pos: 'center'` staplar
+        // den som flik i sessionsgruppen, och då byter reveal aktiv flik i
+        // stället — samma synliga resultat som att fälla Chats, men genom
+        // appens eget stöd i stället för att röra en panel vi inte äger.
+        // `enforce` krävs för ett redan sparat layoutläge: bara saknade
+        // paneler adopteras annars, så en gammal placering blev kvar.
+        dock: { pane: 'sessions', pos: 'center', enforce: true },
         // Följer sidomenyns kollaps i smala fönster i stället för att bli kvar.
         collapsible: true,
         // Ingen stängknapp: fliken visas/döljs (zonens meny + appens ⌘K-rad

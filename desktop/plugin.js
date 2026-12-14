@@ -59,7 +59,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'all-sessions'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '0.9.6'
+const VERSION = '0.9.7'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -2489,10 +2489,11 @@ function revealOnceForVersion() {
 
 export default {
   id: 'all-sessions',
-  // Samma namn som paketet. Ett eget visningsnamn här gjorde att appen visade
-  // desktop-halvan och paketet som två olika plugins i Inställningar, eftersom
-  // raderna paras ihop på namn. Flikens text kommer från i18n (`title`).
-  name: 'all-sessions',
+  // Visningsnamnet i Inställningar. Raderna paras ihop med paketet via
+  // markören `.hermes-package.json` som Hermes skriver när den publicerar
+  // `desktop/` — inte via namnet. Heter halvan samma sak som paketet tappar
+  // listan produktnamnet, så det står kvar här.
+  name: 'SessionView',
   defaultEnabled: true,
   register(ctx) {
     _ctx = ctx

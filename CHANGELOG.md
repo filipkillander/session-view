@@ -2,6 +2,15 @@
 
 All notable changes follow Semantic Versioning.
 
+## 0.9.7 - 2026-12-14
+
+- **Produktnamnet tillbaka i Inställningar.** Desktop-halvan heter `SessionView`
+  igen. Raderna paras ihop med paketet via markören `.hermes-package.json`, inte
+  via namnet — att döpa halvan till paketets interna namn tog bort produktnamnet
+  utan att lösa dubbletten. Rätt väg är att installera paketet på samma maskin
+  som Desktop, så publicerar Hermes halvan med markör och de två raderna blir en.
+- README och katalogpost följer med i samma svep.
+
 ## 0.9.6 - 2026-12-14
 
 - **Sektionerna går att fälla ihop.** Vänsterklick på `Needs you`, `Pinned`

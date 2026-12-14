@@ -4,6 +4,24 @@ All notable changes follow Semantic Versioning.
 
 ## Unreleased
 
+## 0.9.4 - 2026-12-14
+
+- **Paketerad för publicering.** MIT-licens, engelsk `label` och beskrivning i
+  `plugin.yaml` och `dashboard/manifest.json` (Marknadsplatsen är engelsk-first;
+  panelens egna språk sv/en är oförändrat), `homepage`, `tags` och
+  `requires_hermes: ">=1.0.3"` — det bygget exponerar `revealPane`,
+  `paneVisibility` och `dock`-placeringen som panelen använder. README är
+  omskriven på engelska med en Disclosure-sektion (läser, skriver, nätverk,
+  credentials, kompatibilitetsrisk) och omslagsbilden `assets/cover.png`
+  (1200×600) ligger i repot.
+- **Enhetlig paketlayout: Desktop-halvan flyttad till `desktop/plugin.js`.**
+  Hermes publicerar `desktop/` i paketet till `<root>/desktop-plugins/<namn>/`
+  vid installation; med den gamla sökvägen (`desktop-plugins/all-sessions/`)
+  hade en kataloginstallation gett backend men ingen synlig panel. Installern,
+  verifieraren och testerna pekar på den nya sökvägen.
+- `docs/catalog-entry.yaml` är katalogposten som ska skickas som PR till
+  `NousResearch/hermes-agent` → `plugin-catalog/all-sessions.yaml`.
+
 ## 0.9.3 - 2026-12-14
 
 - **Arkivera en hel kategori i ett svep.** Vy-menyn har en ny undermeny

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
 
-const pluginUrl = new URL('../desktop-plugins/all-sessions/plugin.js', import.meta.url)
+const pluginUrl = new URL('../desktop/plugin.js', import.meta.url)
 const source = fs.readFileSync(pluginUrl, 'utf8')
 const contributions = []
 const calls = []

@@ -16,7 +16,7 @@ const context = {
 vm.runInNewContext(source, context)
 
 assert.equal(manifest.name, 'all-sessions')
-assert.equal(manifest.label, "Alla sessioner")
+assert.equal(manifest.label, "SessionView")
 assert.equal(manifest.tab.hidden, true)
 assert.equal(manifest.api, 'plugin_api.py')
 assert.equal(registrations.length, 1)

@@ -4,7 +4,7 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd -P)"
 repo_root="$(cd "$script_dir/.." && pwd -P)"
 
-node --check "$repo_root/desktop-plugins/all-sessions/plugin.js"
+node --check "$repo_root/desktop/plugin.js"
 node --experimental-vm-modules "$repo_root/tests/test_desktop_plugin.mjs"
 bash -n "$repo_root/scripts/install-desktop.sh"
 python3 "$repo_root/tests/test_plugin_api.py"

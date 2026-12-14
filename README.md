@@ -1,177 +1,181 @@
 <p align="center">
-  <img src="assets/icon.svg" alt="" width="104" height="104">
+  <img src="assets/cover.png" alt="SessionView" width="1200">
 </p>
 
 <h1 align="center">SessionView</h1>
 
 <p align="center">
-  One flat session list in the Hermes Desktop sidebar: every agent, every
-  platform, one list. Den som behöver dig överst, sedan pinnade, sedan senaste
-  aktivitet.
+  Flat session list for the Hermes Desktop sidebar: one row per session across
+  every gateway profile, agent and messaging platform — needs-you first, then
+  pinned, then everything else by last activity.
 </p>
 
-**English.** The Hermes sidebar splits conversations by project, by messaging
-platform and by gateway profile. This pane removes the split: sessions that need
-you first, then pinned, then everything else by last activity — with a word for
-what each row is doing (`Needs you`, `Working`, `Quiet 12m`), counts for open
-kanban cards and running subagents, a colour per platform, and a right-click menu
-for pin, move-to-project and archive.
-The UI follows the app's language (Swedish and English ship in the plugin).
+The Hermes sidebar splits conversations by project, by messaging platform and
+by gateway profile. SessionView removes the split. It is one pane, one list,
+with a live word for what each row is doing (`Needs you`, `Working`,
+`Quiet 12m`), counts for open kanban cards and running subagents, a colour per
+platform, and a right-click menu for pin, move-to-project, filter and archive.
+The pane UI ships in English and Swedish and follows the app's language.
 
-**Svenska.** En platt sessionlista i Hermes Desktop-sidomenyn: sessioner som
-väntar på dig överst, sedan pinnade, sedan alla andra sorterade på senaste
-aktivitet, med agent + plattform + ålder under titeln och etiketter för
-`Svar krävs`, `Arbetar`, `Tyst 12m`, `4 kort` och `2 agenter`. Panelen skriver bara genom appens egna
-dörrar (pin-store, `session.archive`, `session.workspace.move`).
+## Open it
 
-## Öppna panelen
+- **⌘⇧E** toggles between the chat list and SessionView (rebindable in
+  Settings → Keyboard).
+- **⌘K → SessionView** opens the pane and shows the shortcut.
+- Right-click the pane header or a section heading for the view menu.
 
-- **⌘⇧E** visar SessionView (ombindbar i Inställningar → Tangentbord).
-- **⌘K → SessionView** gör samma sak och visar kombon.
-- Zonens meny visar/döljer fliken; kommandot tar alltid tillbaka den.
+The tab is `hideOnly`: no close button, and the command always brings it back.
+Its visibility is stored per machine.
 
-Fliken är `hideOnly` och dess synlighet sparas per maskin. Kommandot går genom
-`host.revealPane` med panelens scoped-id (`all-sessions:list`), som rensar både
-en sparad stängning och en sparad döljning innan panelen adopteras igen.
+## What it does
+
+- **Needs you first.** Sessions waiting for your answer or decision, or holding
+  a kanban card that sits on you, take over the row — a row is shown once, even
+  if it is also pinned. Then pinned sessions (including ones outside the
+  sidebar's own window), then everything else, newest activity first.
+- **A word, not just a colour.** Each row leads with the app's own status dot
+  and says what the session is doing: `Needs you` (filled, warm — the only one
+  that requires you), `Working` with a spinner, or `Quiet 12m` once a turn has
+  been still for five minutes.
+- **The third line counts** what is in flight: `4 cards` (amber when one of them
+  waits on a decision) and `2 agents` for subagents working for the session.
+  Nothing to count, no extra line.
+- **Meta line** under the title: `Agent · Platform · Age` (`Lumi · Discord ·
+  2h`). It is the row's only time reference.
+- **Click** opens the session and soft-swaps to its profile when needed.
+  Cmd/Ctrl-click opens a new tab. The row menu has **Open in new tab** and
+  **Open in its own window**.
+- **The session open in this window is marked**: tinted accent bottom, a fixed
+  left edge, heavier title and `aria-current`. The list scrolls a focused row
+  into view when focus moves to a session outside the visible field.
+- **Hover** shows a pin button; pinned rows always show it.
+- **Right-click** gives the row menu: pin/unpin, move to project, **Show only
+  \<platform\>**, archive. An archived row leaves the list immediately; a failed
+  archive puts it back.
+
+### Filters and sorting
+
+The view menu (right-click the pane header or the **Pinned** / **Recent**
+headings) holds:
+
+- **Unread only**, **Today only**, **Show cron runs** (off by default).
+- **Platforms**: one checkbox per source family present in the list, with row
+  counts. `cli`/`tui`/`local` count as **Terminal**, `gui` as **Desktop**, so a
+  family is one checkbox instead of three. A platform that does not occur is
+  never offered.
+- **Sort**: newest first (default), oldest first, unread first.
+- **Clear filter**.
+
+Cron runs are never fetched in the same window as conversations — they are
+hundreds per day and would push every real thread out of the 500-row window.
+The cron checkbox turns on a separate, smaller fetch (200 rows, `sources=cron`)
+that is merged into the list and sorted by last activity; then **Cron** also
+becomes a platform in the filter.
+
+The view is stored per machine (`hermes.desktop.all-sessions.view.v1` in
+localStorage). An active filter shows as a chip in the pane header, the counter
+reads `shown/total`, and clicking the chip clears it. The filter works on the
+rows already fetched; it does not change the backend, the fetch window or the
+poll interval — the one exception being the cron checkbox, which decides
+whether the cron window is fetched at all.
+
+### Bulk archive
+
+The view menu offers:
+
+- **Archive cron from today**, **… 7 days**, **… 30 days**: cron runs with at
+  least one message, filtered by last activity. "Today" counts from local
+  midnight, not 24 hours back.
+- **Archive empty sessions**: sessions started but never given a message
+  (`message_count = 0`), across profiles and sources, cron included.
+- **Archive a category**: one source family at a time (cron, desktop, terminal,
+  discord, photon, api, webhook …) or **Kanban** for sessions holding cards,
+  with the row count next to each entry.
+
+A click **counts first**: the pane sweeps the whole list in 500-row pages with
+`fresh=1` (not only what is on screen), at most 12 pages, and shows a
+confirmation row above the list with the exact number. Nothing is archived
+until you press **Archive** in that row. Progress is shown per row, **Cancel**
+stops between two rows, and the receipt reports how many were archived and how
+many failed, then closes itself after six seconds.
+
+Two things to know:
+
+- Sessions working right now are always left out. Archiving a running session
+  hides it from under its own feet.
+- Archiving is **not** deleting. The messages stay; the row only leaves the list
+  and can be found again through the archive. Archiving goes through the app's
+  own `session.archive`, one row at a time, so a series of hundreds of rows does
+  not lock the profile's `state.db`.
+
+Counting empty sessions sweeps everything and therefore takes about ten
+seconds in a profile with a few thousand sessions. That is a deliberate trade:
+a quick count of only what is visible would report the wrong number in the
+confirmation.
 
 ## Architecture
 
-- Desktop source: `desktop-plugins/all-sessions/plugin.js` — en pane med
-  `placement: 'left'`, alltså en flik i vänsterzonen bredvid Sessions. Fliken är
-  `hideOnly`: ingen stängknapp, den visas/döljs och kan alltid tas tillbaka.
-- Backend source: `dashboard/` (hidden Dashboard-plugin) med två rutter:
-  `/health` och `/sessions`.
-- `/sessions` läser samma korsprofil-lista som sidomenyn använder
-  (`GET /api/profiles/sessions` med `order=recent`, `profile=all`), och
-  projicerar raderna till de fält panelen renderar. Inget skrivs i backend.
-  `sources=<id[,id]>` begränsar svaret till de källorna; panelen använder det för
-  sitt eget cron-fönster. `min_messages=0` tar även med sessioner utan
-  meddelanden, vilket städningen behöver för att räkna tomma trådar.
-- Varje rad berikas med `turn` (`working`/`stalled`/`null`), `subagents` och
-  `kanban` (`open`/`running`/`waiting`) i `dashboard/enrich.py`: turens lease och
-  underagentsträdet läses ur profilens `state.db`, korten ur alla
-  kanban-brädor. 500 rader kostar cirka 25 ms. Källorna är frivilliga — saknas
-  en får raden en definierad tom form, aldrig ett halvt fält.
-- Panelen skriver pin/unpin via `host.sessions.pin` (samma store som radens
-  ⇧-klick), samt arkivering och projektflytt via gateway-RPC:erna
-  `session.archive` respektive `session.workspace.move` — samma anrop som
-  appens egen radmeny gör.
+- **Desktop source**: `desktop/plugin.js` — one pane,
+  registered with `placement: 'left'` and docked as a tab in the app's own
+  sessions group, so `⌘⇧E` switches tabs instead of stacking a second left
+  column. The tab is `hideOnly`.
+- **Backend source**: `dashboard/` (a hidden Dashboard plugin) with two routes,
+  `/health` and `/sessions`.
+- **Layout**: this is a unified package — `plugin.yaml` and the agent half at the
+  repository root, the Desktop half in `desktop/`, the routes in `dashboard/`.
+  Hermes publishes `desktop/` into the app-level `desktop-plugins/<name>/` on
+  install, which is what makes the pane show up after
+  `hermes plugins install`; the installer script below does the same copy by
+  hand for a source checkout.
+- `/sessions` reads the same cross-profile list the sidebar uses
+  (`GET /api/profiles/sessions` with `order=recent`, `profile=all`) and projects
+  the rows to the fields the pane renders. The backend writes nothing.
+  `sources=<id[,id]>` narrows the answer to those sources; the pane uses it for
+  its own cron window. `min_messages=0` also includes sessions without messages,
+  which the cleanup needs to count empty threads.
+- Each row is enriched with `turn` (`working`/`stalled`/`null`), `subagents` and
+  `kanban` (`open`/`running`/`waiting`) in `dashboard/enrich.py`: the turn lease
+  and the subagent tree are read from the profile's `state.db`, the cards from
+  all kanban boards. 500 rows cost about 25 ms. The sources are optional — a
+  missing one gives the row a defined empty shape, never half a field.
+- The pane writes pins through `host.sessions.pin` (the same store as the row's
+  ⇧-click), and archiving and project moves through the gateway RPCs
+  `session.archive` and `session.workspace.move` — the same calls the app's own
+  row menu makes.
 
-Desktop-halvan och gateway-halvan kan ligga på olika maskiner. Lös varje mål
-för sig.
+The Desktop half and the gateway half can live on different machines; resolve
+each target separately.
 
-## Beteende
+### When the tab disappears
 
-- **Behöver dig** först: sessioner som väntar på ett svar eller beslut, eller
-  som har ett kanban-kort som står på dig. Sektionen tar över raden — en rad
-  visas alltid en gång, även om den också är pinnad.
-- Sedan pinnade (även pinnade som ligger utanför sidomenyns fönster), därefter
-  alla andra med nyaste aktivitet överst.
-- Raden inleds med appens egen statusprick (`SessionStatusDot`): arbetar,
-  tystnad, väntar på dig, klar-osedd eller inaktiv — samma prick som sidomenyns
-  sessioner.
-- Plattformsikonen är cirka 15 % större och har en egen färg per plattformsfamilj (Discord, Telegram,
-  Mail, Cron, Terminal, Desktop, Web, …).
-- Under titeln står noteringen `Agent · Plattform · Ålder` (`Lumi · Discord ·
-  2h`). Det är radens enda tidsangivelse. Handoff-sessioner visar
-  ursprungsplattformen.
-- Radens etikett säger vad sessionen gör, inte bara vilken färg pricken har:
-  `Svar krävs` (fylld, varm — det enda som kräver dig), `Arbetar` med snurra,
-  eller `Tyst 12m` när en tur varit stilla i fem minuter. Statusen kommer från
-  gatewayns `session.active_list` och faller tillbaka på turens lease på disk.
-- Tredje linjen räknar det som pågår: `4 kort` (gul när något av korten väntar
-  på beslut) och `2 agenter` för underagenter som arbetar åt sessionen. Inget
-  att räkna, ingen extra rad.
-- Klick öppnar sessionen och soft-swappar till dess profil vid behov.
-  Cmd/Ctrl-klick öppnar i en ny flik. Radmenyn har **Öppna i ny flik** och
-  **Öppna i eget fönster**.
-- Sessionen som är öppen i det här fönstret är märkt: tonad botten i
-  temaaccenten, en fast vänsterkant, fetare titel och `aria-current`. Märkningen
-  följer fönstrets fokus live, och listan scrollar fram raden när fokus flyttas
-  till en session som ligger utanför det synliga fältet.
-- Hovring visar en pin-knapp; pinnade rader visar den alltid.
-- Högerklick (eller menytangenten) ger radmenyn: pinna/avpinna, flytta till
-  projekt (profilens projekt via `projects.list`), **Visa bara \<plattform\>**
-  och arkivera. Arkiverad rad lämnar listan direkt; en misslyckad arkivering tar
-  tillbaka den. **Visa bara** filtrerar listan till radens plattformsfamilj;
-  samma val igen släpper filtret.
-- Panelen pollar bara medan fliken är synlig (20 s), och hämtar om direkt när
-  den blir synlig igen. Den levande statusen har en egen, snabbare hämtning
-  (5 s) så att en fråga syns inom några sekunder.
-- Cron-körningar är undantagna som standard (`include_cron=0`) eftersom de har
-  en egen yta i sidomenyn. Krysset **Visa cron-körningar** hämtar dem i ett eget
-  fönster (`sources=cron`, 200 rader) i stället för att fylla 500-radsfönstret.
+The tab has no close button. If it is hidden: open the command palette (⌘K) and
+run the tab's own show/hide row (the app registers one for every `hideOnly`
+tab), or use the zone menu. If the plugin's Desktop half is disabled in
+Settings → Plugins, enable it again and run `Reload desktop plugins` in the
+palette (or ⌘R).
 
-### Filter och sortering
+## Disclosure
 
-Ett högerklick (eller menytangenten) i panelhuvudet eller på sektionsrubrikerna
-**Pinnade** och **Senaste** öppnar listans vy-meny:
+What SessionView reads, writes and sends, in the terms a plugin reviewer asks
+for:
 
-- **Visa endast oläst**: bara sessioner med olästa svar.
-- **Visa endast i dag**: bara sessioner vars senaste aktivitet är dagens datum,
-  lokalt.
-- **Visa cron-körningar**: tar in cron-körningarna i listan (av som standard).
-- **Plattformar**: en kryssruta per plattformsfamilj som finns i listan, med
-  antal rader. **Alla plattformar** längst upp släpper filtret.
-- **Sortera**: Senaste först (standard), Äldsta först eller Olästa först.
-- **Rensa filter**: tillbaka till standardvyn.
+- **Reads.** The session list through Hermes's own profile aggregation route,
+  and — per profile, read-only — the run lease in `state.db` and the kanban
+  board databases for card counts. Nothing outside the Hermes home is read.
+- **Writes.** Only through the app's own surfaces: the pin store,
+  `session.archive` and `session.workspace.move`. No file is edited directly, no
+  database is written by the plugin.
+- **Network.** None. No telemetry, no analytics, no third-party host, no remote
+  asset. The pane talks only to the gateway it is already connected to.
+- **Credentials.** None required; no environment variables, tokens or OAuth.
+- **Compatibility risk, stated plainly.** The backend imports
+  `get_profiles_sessions` from `hermes_cli.web_routers.profiles` lazily, inside
+  the route. If a future Hermes release moves or renames that function, only
+  that route fails, with a readable 503; the pane still loads and shows the
+  error.
 
-Plattformskryssen är en allow-list: allt är ikryssat som standard, och att
-klicka bort en plattform visar de övriga. `cli`/`tui`/`local` räknas som
-**Terminal** och `gui` som **Desktop**, så en familj blir en kryssruta i stället
-för tre. Listan byggs av raderna som faktiskt finns — en plattform som inte
-förekommer erbjuds inte.
-
-Cron-körningar hämtas **aldrig** i samma fönster som konversationerna: de är
-hundratals per dygn och skulle tränga ut varje riktig tråd ur 500-radsfönstret.
-Krysset **Visa cron-körningar** slår i stället på en egen, mindre hämtning
-(200 rader, `sources=cron`) som slås ihop med listan och sorteras in på senaste
-aktivitet. Då blir **Cron** också en egen plattform i filtret.
-
-Vyn sparas per maskin (`hermes.desktop.all-sessions.view.v1` i localStorage) och
-gäller när panelen öppnas igen. Ett aktivt filter syns som chip i panelhuvudet,
-räknaren visar `visade/total`, och ett klick på chipen rensar vyn. Filtret arbetar
-på de rader som redan hämtats — det ändrar inget i backend, hämtningsfönstret
-eller pollintervallet, med ett undantag: cron-krysset styr om cron-fönstret
-hämtas alls. Olästa rader har fetare titel även utan filter.
-
-### Bulk-arkivering och städning
-
-Vyns meny har fyra städposter:
-
-- **Arkivera cron från i dag**, **… från 7 dagar**, **… från 30 dagar**: cron-körningar
-  med minst ett meddelande, fönsterfiltrerade på senaste aktivitet. "I dag" räknas
-  från lokal midnatt, inte 24 timmar bakåt.
-- **Arkivera tomma sessioner**: sessioner som startats men aldrig fick ett
-  meddelande (`message_count = 0`), i alla profiler och alla källor, även cron.
-
-Ett klick **räknar** först: panelen sveper hela listan i 500-radssidor med
-`fresh=1` (inte bara det som syns), högst 12 sidor, och visar en bekräftelserad
-ovanför listan med exakt antal. Ingenting arkiveras förrän du trycker
-**Arkivera** i den raden. Under arbetet visas hur många som blivit klara, och
-**Avbryt** stoppar mellan två rader. Kvittot säger hur många som arkiverades och
-hur många som inte gick, och stängs av sig själv efter sex sekunder.
-
-Två saker att veta:
-
-- Sessioner som arbetar just nu lämnas alltid utanför. Att arkivera en pågående
-  körning gömmer den under fötterna på sig själv.
-- Arkivering är **inte** radering. Meddelandena ligger kvar; raden flyttas bara
-  ur listan och går att hitta igen via arkivet. Arkiveringen går genom appens
-  egen dörr `session.archive`, en rad i taget, så en serie på hundratals rader
-  inte låser profilens `state.db`.
-
-Räkningen av tomma sessioner sveper allt och tar därför cirka tio sekunder i en
-profil med några tusen sessioner. Det är ett medvetet byte: en snabb räkning på
-bara det som syns skulle ge fel antal i bekräftelsen.
-
-### Om fliken försvinner
-
-Fliken har ingen stängknapp. Är den dold: öppna kommandopaletten (⌘K) och kör
-raden för fliken (appen registrerar en visa/dölj-rad för varje `hideOnly`-flik),
-eller använd zonens meny för flikar. Är pluginets Desktop-halva avstängd i
-Inställningar → Plugins: slå på den igen och kör `Reload desktop plugins` i
-paletten (eller ⌘R).
+`requires_hermes: ">=1.0.3"` — the pane uses the Desktop pane API that exposes
+`revealPane` and `paneVisibility` and honours a `dock` placement.
 
 ## Verify
 
@@ -179,61 +183,48 @@ paletten (eller ⌘R).
 scripts/verify.sh
 ```
 
-Verifieraren är isolerad: den kontrollerar pluginsyntax, backend-kontraktet
-(projektion, sortering, felvägar) och Desktop-renderingen mot stubbar — inklusive
-att åldern bara renderas en gång, att båda språkbundlarna finns och att
-arkiv/flytt går via rätt RPC. Inga nätverks- eller runtime-anrop.
+The verifier is isolated: it checks plugin syntax, the backend contract
+(projection, sorting, error paths) and the Desktop rendering against stubs —
+including that the age is rendered only once, that both language bundles exist,
+and that archive/move go through the right RPC. No network or runtime calls.
 
-## Desktop install
+## Install
 
-Run from a clean, committed, privately pushed `main` checkout on the exact
-Desktop host:
+Desktop half, from a clean committed checkout on the exact Desktop host:
 
 ```bash
 scripts/install-desktop.sh \
   --expect-host "$(hostname)" \
   --expect-user "$(id -un)" \
-  --profile lumi \
+  --profile <profile> \
   --expect-revision "$(git rev-parse HEAD)" \
   --expect-remote "filipkillander/all-sessions"
 ```
 
 The installer resolves the active local Desktop profile, preserves one
-`.previous` rollback, reruns source verification, and verifies the installed
+`.previous` rollback, reruns source verification and verifies the installed
 hash. It writes into the Desktop's own plugin root
 (`$HERMES_HOME/desktop-plugins`, override with `HERMES_DESKTOP_PLUGINS_ROOT`).
 Pass the secret-free GitHub `OWNER/REPOSITORY` identity, never a remote URL
 containing credentials. Restarting Hermes Desktop is a separate runtime action
 (⌘R reloads desktop plugins).
 
-### Klientmaskin (Desktop mot en gateway på annan host)
+A client machine (Desktop against a gateway on another host) has no local
+profile home for that profile. Desktop still always reads plugins from the
+app-level root, so install with `--client`, which skips only the profile-home
+check; host, user, clean `main` at the exact revision, private remote,
+`scripts/verify.sh` and hash read-back all still apply.
 
-En klient som MBP kör Desktop mot en gateway på en annan maskin och har därför
-ingen lokal profilhome för den profilen. Desktop läser ändå alltid sina plugins
-från app-roten, som är profiloberoende. Installera därför med `--client`, som
-hoppar över bara profilhome-kontrollen; host, användare, ren `main` på exakt
-revision, privat remote, `scripts/verify.sh` och hash-återläsning gäller
-oförändrat:
-
-```bash
-scripts/install-desktop.sh --client \
-  --expect-host "$(hostname)" \
-  --expect-user "$(id -un)" \
-  --expect-revision "$(git rev-parse HEAD)" \
-  --expect-remote "filipkillander/all-sessions"
-```
-
-## Backend install
+Backend half:
 
 ```bash
 hermes plugins install filipkillander/all-sessions --ref <40-char sha> --enable
 ```
 
-Install from the exact private repository through the canonical
+Install from the exact repository through the canonical
 `hermes plugins install ... --enable` path. Do not copy the backend or edit
-profile configuration manually.
+profile configuration by hand.
 
-`/sessions` importerar `get_profiles_sessions` från
-`hermes_cli.web_routers.profiles` lazy, inuti routen. Om en framtida
-Hermes-release flyttar eller byter den funktionen misslyckas bara den rutten,
-med ett läsbart 503-svar; panelen laddar fortfarande och visar felet.
+## License
+
+MIT — see [LICENSE](LICENSE).

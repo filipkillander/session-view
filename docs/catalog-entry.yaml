@@ -1,0 +1,31 @@
+# Catalog entry for the Hermes plugin catalog
+# (NousResearch/hermes-agent → plugin-catalog/all-sessions.yaml).
+# Submitted as a PR; presence in that directory is the human-merged approval.
+# `sha` must be the exact 40-character commit this listing ships, and `image`
+# is pinned to the same commit so the picture is as immutable as the code.
+name: all-sessions
+repo: https://github.com/filipkillander/all-sessions
+sha: "PIN_ME"
+subdir: ""
+title: SessionView
+description: 'Flat session list for the Hermes Desktop sidebar: one row per session across every
+  gateway profile, agent and messaging platform, ordered needs-you, pinned, then last activity, with
+  a live word for what each row is doing, counts for open kanban cards and bulk archive by category
+  or age. A navigation tool; it reads the session store Hermes already keeps on the machine and
+  nothing leaves it. Desktop-only (desktop/plugin.js inside the plugin SDK surface) plus one
+  profile-scoped read-only route; no agent tools, hooks, middleware or env vars.'
+maintainer: Filip Killander
+tier: community
+category: desktop
+requires_hermes: ">=1.0.3"
+version: "0.9.3"
+docs_url: https://github.com/filipkillander/all-sessions
+image: https://raw.githubusercontent.com/filipkillander/all-sessions/PIN_ME/assets/cover.png
+screenshots: []
+readme: true
+platforms: []
+capabilities:
+  provides_tools: []
+  provides_hooks: []
+  provides_middleware: []
+  requires_env: []

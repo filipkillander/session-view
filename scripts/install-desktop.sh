@@ -98,7 +98,10 @@ fi
 # invisible until something reconciles it.
 desktop_root="$HOME/.hermes/desktop-plugins"
 
-source_file="$repo_root/desktop-plugins/all-sessions/plugin.js"
+# Den enhetliga paketlayouten: Desktop-halvan ligger i `desktop/` inuti
+# plugin-paketet, så `hermes plugins install` publicerar den till
+# desktop-plugins/<name>/ på varje host. Samma fil som katalogen ser.
+source_file="$repo_root/desktop/plugin.js"
 target_dir="$desktop_root/all-sessions"
 target_file="$target_dir/plugin.js"
 mkdir -p "$target_dir"

@@ -1,9 +1,9 @@
 {
   "name": "all-sessions",
-  "label": "Alla sessioner",
-  "description": "En platt lista över pinnade och opinnade sessioner från alla agenter och plattformar, sorterad på senaste aktivitet.",
+  "label": "SessionView",
+  "description": "Flat session list for the Hermes Desktop sidebar: every gateway profile, agent and platform, needs-you first, then pinned, then last activity.",
   "icon": "Zap",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "entry": "plugin.js",
   "tab": {
     "hidden": true

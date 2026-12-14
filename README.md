@@ -109,6 +109,14 @@ seconds in a profile with a few thousand sessions. That is a deliberate trade:
 a quick count of only what is visible would report the wrong number in the
 confirmation.
 
+## Screenshots
+
+![The pane: needs-you, pinned, recent](assets/screenshots/01-session-list.png)
+
+![Needs you with a card waiting](assets/screenshots/02-needs-you.png)
+
+![Recent rows: status word, platform and age](assets/screenshots/03-recent-rows.png)
+
 ## Architecture
 
 - **Desktop source**: `desktop/plugin.js` — one pane,

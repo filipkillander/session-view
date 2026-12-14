@@ -5,7 +5,7 @@
 # is pinned to the same commit so the picture is as immutable as the code.
 name: all-sessions
 repo: https://github.com/filipkillander/all-sessions
-sha: "f56f0fd31ac824846f8e7757fe8405c78ecfea01"
+sha: "7b6b90a3c4794b849b731c5f1e9c5915fd814696"
 subdir: ""
 title: SessionView
 description: 'Flat session list for the Hermes Desktop sidebar: one row per session across every
@@ -18,9 +18,9 @@ maintainer: Filip Killander
 tier: community
 category: desktop
 requires_hermes: ">=1.0.3"
-version: "0.9.5"
+version: "0.9.6"
 docs_url: https://github.com/filipkillander/all-sessions
-image: https://raw.githubusercontent.com/filipkillander/all-sessions/f56f0fd31ac824846f8e7757fe8405c78ecfea01/assets/cover.png
+image: https://raw.githubusercontent.com/filipkillander/all-sessions/7b6b90a3c4794b849b731c5f1e9c5915fd814696/assets/cover.png
 screenshots: []
 readme: true
 platforms: []

@@ -1,14 +1,10 @@
-<p align="center">
-  <img src="assets/cover.png" alt="SessionView" width="1200">
-</p>
+# SessionView
 
-<h1 align="center">SessionView</h1>
+![SessionView cover: a marble bust in glitch bands behind a yellow title](assets/cover.png)
 
-<p align="center">
-  Flat session list for the Hermes Desktop sidebar: one row per session across
-  every gateway profile, agent and messaging platform — needs-you first, then
-  pinned, then everything else by last activity.
-</p>
+Flat session list for the Hermes Desktop sidebar: one row per session across
+every gateway profile, agent and messaging platform — needs-you first, then
+pinned, then everything else by last activity.
 
 The Hermes sidebar splits conversations by project, by messaging platform and
 by gateway profile. SessionView removes the split. It is one pane, one list,
@@ -190,7 +186,24 @@ and that archive/move go through the right RPC. No network or runtime calls.
 
 ## Install
 
-Desktop half, from a clean committed checkout on the exact Desktop host:
+```bash
+hermes plugins install filipkillander/all-sessions --ref <40-char sha> --enable
+```
+
+That is the whole install. This repository is a unified package: Hermes installs
+`plugin.yaml`, the agent half and the routes, and publishes `desktop/` into the
+app-level `desktop-plugins/all-sessions/` on the same host, which is where
+Desktop loads the pane from. Reload Desktop with ⌘R and the pane is there.
+
+If Desktop runs on a different machine than the gateway, run the same command on
+the gateway and copy the published `desktop-plugins/all-sessions/` folder to the
+client's own `~/.hermes/desktop-plugins/` — or use the guarded installer below,
+which does that copy from a checkout. Do not copy the backend by hand or edit
+profile configuration.
+
+### Maintainer installer
+
+From a clean committed checkout on the exact Desktop host:
 
 ```bash
 scripts/install-desktop.sh \
@@ -198,32 +211,21 @@ scripts/install-desktop.sh \
   --expect-user "$(id -un)" \
   --profile <profile> \
   --expect-revision "$(git rev-parse HEAD)" \
-  --expect-remote "filipkillander/all-sessions"
+  --expect-remote "OWNER/REPOSITORY"
 ```
 
-The installer resolves the active local Desktop profile, preserves one
-`.previous` rollback, reruns source verification and verifies the installed
-hash. It writes into the Desktop's own plugin root
-(`$HERMES_HOME/desktop-plugins`, override with `HERMES_DESKTOP_PLUGINS_ROOT`).
-Pass the secret-free GitHub `OWNER/REPOSITORY` identity, never a remote URL
-containing credentials. Restarting Hermes Desktop is a separate runtime action
-(⌘R reloads desktop plugins).
+It resolves the active local Desktop profile, preserves one `.previous`
+rollback, reruns source verification and verifies the installed hash. The target
+root is `$HERMES_DESKTOP_PLUGINS_ROOT`, else `$HERMES_HOME/desktop-plugins`, else
+`~/.hermes/desktop-plugins`. Pass the secret-free GitHub `OWNER/REPOSITORY`
+identity, never a remote URL containing credentials. Restarting Hermes Desktop
+is a separate runtime action (⌘R reloads desktop plugins).
 
 A client machine (Desktop against a gateway on another host) has no local
 profile home for that profile. Desktop still always reads plugins from the
 app-level root, so install with `--client`, which skips only the profile-home
-check; host, user, clean `main` at the exact revision, private remote,
+check; host, user, clean `main` at the exact revision, remote identity,
 `scripts/verify.sh` and hash read-back all still apply.
-
-Backend half:
-
-```bash
-hermes plugins install filipkillander/all-sessions --ref <40-char sha> --enable
-```
-
-Install from the exact repository through the canonical
-`hermes plugins install ... --enable` path. Do not copy the backend or edit
-profile configuration by hand.
 
 ## License
 

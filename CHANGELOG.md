@@ -2,6 +2,31 @@
 
 All notable changes follow Semantic Versioning.
 
+## 0.9.5 - 2026-12-14
+
+- **Kategorin Kanban räknas nu.** Backend skickar `kanban` som `{open, running,
+  waiting}`, och `Number(objekt)` är NaN — kategorin hade därför aldrig några
+  rader. `hasKanban()` läser båda formerna, och testfixturen använder backendens
+  objektform så felet inte kan smyga tillbaka.
+- **Städningsracet tätt.** Confirm- och error-grenarna skriver bara om den
+  pågående städningen fortfarande är deras egen token, och en ny städning avbryter
+  den föregående räkningen i stället för att låta den skriva klart.
+- **Inga hårdkodade profilnamn.** Den kuraterade namnlistan (nio profiler från
+  utvecklarens maskin) är borttagen; `profileLabel` använder versal + resten, så
+  ingen annan användares profiler får fel etikett.
+- **`mån` följer språket.** Åldern över 30 dagar läses ur `ageMonth` (mo/mån) i
+  stället för hårdkodad svenska.
+- **Cron-städningen kontrollerar källan.** `cleanupTargets` kräver
+  `source === 'cron'` för cron-fönstren, inte bara serverns filter.
+- **Backend-ytan tajtare.** `offset` har tak (10 000), och kärnans felmeddelanden
+  projiceras så absoluta `state.db`-sökvägar aldrig når panelen. Dashboard-halvan
+  kastar inte längre om bryggan saknas — backend-rutten mounts ändå.
+- **Verifieraren jämför även Desktop-halvans `VERSION`-konstant**, så
+  engångshealen inte kan desynka från paketet.
+- **Publik yta:** neutrala exempel i `AGENTS.md`, README och CHANGELOG (inga
+  interna sökvägar, launchd-etiketter eller profilnamn), och `.gitignore` täcker
+  `.env`, `.venv`, `node_modules` och loggar.
+
 ## Unreleased
 
 ## 0.9.4 - 2026-12-14
@@ -124,8 +149,8 @@ All notable changes follow Semantic Versioning.
   ett meddelande. De hittas genom att svepa med `min_messages=0` och
   `include_cron=1` (en cron-körning utan meddelanden är också en tom tråd), och
   kräver därför ett svep över hela listan: räkningen tar cirka tio sekunder i en
-  aktiv profil och visas med sidoräknare medan den pågår. Uppmätt i Lumi-profilen
-  hösten 2026: 199 tomma trådar på fem sidor.
+  aktiv profil och visas med sidoräknare medan den pågår. Uppmätt hösten 2026:
+  199 tomma trådar på fem sidor i en profil med några tusen sessioner.
 - **Filtrera på en plattform från raden**: radmenyn har **Visa bara \<plattform\>**
   som filtrerar listan till radens plattformsfamilj, och samma val igen släpper
   filtret. Plattformsfiltret i vyns meny finns kvar oförändrat.

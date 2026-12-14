@@ -59,7 +59,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'all-sessions'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '0.9.4'
+const VERSION = '0.9.5'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -128,18 +128,6 @@ const SOURCE_FAMILY = {
   tui: 'cli'
 }
 
-
-const PROFILE_LABELS = {
-  bulk: 'Bulk',
-  coder: 'Coder',
-  default: 'Default',
-  igor: 'Igor',
-  lumi: 'Lumi',
-  nova: 'Nova',
-  research: 'Research',
-  review: 'Review',
-  spark: 'Spark'
-}
 
 const PLATFORM_ICONS = {
   acp: 'code',
@@ -212,6 +200,7 @@ const MESSAGES = {
     archive: 'Archive',
     archiveFailed: 'Could not archive the session',
     archived: 'Session archived',
+    ageMonth: 'mo',
     attention: 'Needs you',
     attentionHint: 'Waiting for your answer or decision',
     clearFilter: 'Clear filter',
@@ -322,6 +311,7 @@ const MESSAGES = {
     archive: 'Arkivera',
     archiveFailed: 'Kunde inte arkivera sessionen',
     archived: 'Sessionen arkiverad',
+    ageMonth: 'mån',
     attention: 'Behöver dig',
     attentionHint: 'Väntar på ditt svar eller beslut',
     clearFilter: 'Rensa filter',
@@ -440,7 +430,7 @@ function tr(key, ...args) {
 // ── formattering ───────────────────────────────────────────────────────────
 
 /** Sidomenyns egen ålderstext: "nu", "5m", "3h", "2d". Sekunder in. */
-function formatAge(seconds, nowLabel) {
+function formatAge(seconds, nowLabel, t) {
   const delta = Date.now() - Number(seconds || 0) * 1000
 
   if (!Number.isFinite(delta) || delta < 60_000) return nowLabel
@@ -454,7 +444,7 @@ function formatAge(seconds, nowLabel) {
   const days = Math.floor(hours / 24)
   if (days < 30) return `${days}d`
 
-  return `${Math.floor(days / 30)}mån`
+  return `${Math.floor(days / 30)}${t('ageMonth')}`
 }
 
 function titleOf(row, t) {
@@ -468,9 +458,11 @@ function titleOf(row, t) {
 }
 
 function profileLabel(profile) {
+  // Ingen kuraterad namnlista: profilnamnen är användarens egna, och en
+  // hårdkodad tabell gissar fel hos alla andra användare. Versal + resten räcker.
   const key = String(profile || 'default').toLowerCase()
 
-  return PROFILE_LABELS[key] || key.charAt(0).toUpperCase() + key.slice(1)
+  return key.charAt(0).toUpperCase() + key.slice(1)
 }
 
 /** Handoff-radens `source` blir lokal efter handoffen — visa ursprunget då. */
@@ -573,7 +565,7 @@ function noteFor(row, t) {
   return [
     profileLabel(row?.profile),
     platformLabel(platformOf(row), t),
-    formatAge(row?.last_active, t('now'))
+    formatAge(row?.last_active, t('now'), t)
   ].join(' · ')
 }
 
@@ -784,6 +776,21 @@ function cleanupWindowLabel(windowId, t) {
 }
 
 /**
+ * Har raden kanban-kort? Backend skickar `{open, running, waiting}`; ett tal
+ * eller `true` förekommer bara i äldre svar och i testfixturer, så båda formerna
+ * läses. `Number({...})` är NaN, vilket gjorde att kategorin Kanban aldrig
+ * räknades.
+ */
+function hasKanban(row) {
+  const kanban = row?.kanban
+  if (kanban === true) return true
+  if (typeof kanban === 'number') return kanban > 0
+  if (!kanban || typeof kanban !== 'object') return false
+
+  return Number(kanban.open || 0) + Number(kanban.running || 0) + Number(kanban.waiting || 0) > 0
+}
+
+/**
  * Vilka rader som får städas. En session som arbetar just nu lämnas alltid
  * utanför: att arkivera en pågående körning gömmer den under fötterna på sig
  * själv. Cron fönsterfiltreras på senaste aktivitet, tomma på meddelandecount.
@@ -797,11 +804,11 @@ function cleanupTargets(rows, { category, kind, window: windowId }) {
       // En kategori är antingen en källfamilj (cron, desktop, cli, discord,
       // photon, api, webhook …) eller de sessioner som har kanban-kort.
       // Kanban är ingen källa, det är ett tillstånd på raden.
-      if (category === 'kanban') return Number(row?.kanban || 0) > 0
+      if (category === 'kanban') return hasKanban(row)
 
       return familyOf(row) === category
     }
-    if (kind === 'cron') return Number(row?.last_active || 0) >= cutoff
+    if (kind === 'cron') return row?.source === 'cron' && Number(row?.last_active || 0) >= cutoff
 
     return Number(row?.message_count || 0) === 0
   })
@@ -824,7 +831,7 @@ function cleanupCategories(rows, t) {
     if (row?.is_active === true) continue
     const id = familyOf(row)
     counts.set(id, (counts.get(id) || 0) + 1)
-    if (Number(row?.kanban || 0) > 0) counts.set('kanban', (counts.get('kanban') || 0) + 1)
+    if (hasKanban(row)) counts.set('kanban', (counts.get('kanban') || 0) + 1)
   }
 
   return [...counts.entries()]
@@ -1404,7 +1411,7 @@ function StatusFlag({ row, status, t }) {
     return jsx('span', {
       className:
         'shrink-0 rounded-full border border-(--ui-stroke-secondary) px-1.5 py-[1px] text-[0.5625rem] font-medium leading-[1.5] text-(--ui-text-tertiary)',
-      children: t('flagQuiet', formatAge(row?.last_active, t('now')))
+      children: t('flagQuiet', formatAge(row?.last_active, t('now'), t))
     })
   }
 
@@ -1491,7 +1498,7 @@ function SessionRow({ focusedId, onArchive, onMove, onOnlyPlatform, onOpen, onTo
       : status === 'working'
         ? t('working')
         : status === 'stalled'
-          ? t('flagQuiet', formatAge(row?.last_active, t('now')))
+          ? t('flagQuiet', formatAge(row?.last_active, t('now'), t))
           : null
   const tooltip = [title, note, stateHint, focused ? t('focusedHint') : null].filter(Boolean).join('\n')
 
@@ -1907,7 +1914,13 @@ function Pane() {
     const { category, kind, window: windowId } = request
     const progress = { pages: 0, rows: 0 }
 
-    setCleanup({ category, kind, phase: 'counting', progress, token, window: windowId })
+    setCleanup(current => {
+      // En ny städning avbryter den föregående räkningen. Utan detta skrev den
+      // gamla klart sitt svar efter den nya och bytte ut bekräftelsen.
+      if (current?.token) current.token.cancelled = true
+
+      return { category, kind, phase: 'counting', progress, token, window: windowId }
+    })
 
     const onProgress = next => {
       if (!token.cancelled) {
@@ -1937,9 +1950,17 @@ function Pane() {
 
       const rows = cleanupTargets(sweep.rows, { category, kind, window: windowId })
 
-      setCleanup({ capped: sweep.capped === true, category, kind, phase: 'confirm', rows, token, window: windowId })
+      setCleanup(current =>
+        current?.token !== token
+          ? current
+          : { capped: sweep.capped === true, category, kind, phase: 'confirm', rows, token, window: windowId }
+      )
     } catch (error) {
-      if (!token.cancelled) setCleanup({ category, error, kind, phase: 'error', token, window: windowId })
+      setCleanup(current =>
+        token.cancelled || current?.token !== token
+          ? current
+          : { category, error, kind, phase: 'error', token, window: windowId }
+      )
     }
   }, [])
 

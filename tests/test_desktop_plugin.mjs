@@ -945,10 +945,10 @@ assert.ok(Math.abs(cleanupCutoff('month') - (Date.now() / 1000 - 30 * 86_400)) <
 const midnightSec = midnight.getTime() / 1000
 const recentSec = Math.max(midnightSec + 1, Date.now() / 1000 - 60)
 const fixture = [
-  { id: 'aktiv', is_active: true, last_active: recentSec, message_count: 0 },
-  { id: 'tom', is_active: false, last_active: recentSec, message_count: 0 },
-  { id: 'prat', is_active: false, last_active: recentSec, message_count: 4 },
-  { id: 'igar', is_active: false, last_active: midnightSec - 60, message_count: 3 }
+  { id: 'aktiv', is_active: true, last_active: recentSec, message_count: 0, source: 'cron' },
+  { id: 'tom', is_active: false, last_active: recentSec, message_count: 0, source: 'cron' },
+  { id: 'prat', is_active: false, last_active: recentSec, message_count: 4, source: 'cron' },
+  { id: 'igar', is_active: false, last_active: midnightSec - 60, message_count: 3, source: 'cron' }
 ]
 assert.deepEqual(
   [...cleanupTargets(fixture, { kind: 'empty' })].map(row => row.id),
@@ -967,13 +967,14 @@ assert.deepEqual(
 )
 
 // Kategoriarkivering: en källfamilj i taget, eller raderna med kanban-kort.
+// `kanban` har backendens objektform — ett tal döljer att `Number({...})` är NaN.
 const categoryFixture = [
-  { id: 'cron1', is_active: false, kanban: 0, message_count: 3, source: 'cron' },
-  { id: 'gui1', is_active: false, kanban: 2, message_count: 5, source: 'gui' },
-  { id: 'local1', is_active: false, kanban: 0, message_count: 1, source: 'local' },
-  { id: 'tui1', is_active: false, kanban: 1, message_count: 1, source: 'tui' },
-  { id: 'discord1', is_active: false, kanban: 0, message_count: 9, source: 'discord' },
-  { id: 'busy', is_active: true, kanban: 4, message_count: 2, source: 'cron' }
+  { id: 'cron1', is_active: false, kanban: { open: 0 }, message_count: 3, source: 'cron' },
+  { id: 'gui1', is_active: false, kanban: { open: 2 }, message_count: 5, source: 'gui' },
+  { id: 'local1', is_active: false, kanban: { open: 0 }, message_count: 1, source: 'local' },
+  { id: 'tui1', is_active: false, kanban: { open: 0, waiting: 1, running: 0 }, message_count: 1, source: 'tui' },
+  { id: 'discord1', is_active: false, kanban: { open: 0 }, message_count: 9, source: 'discord' },
+  { id: 'busy', is_active: true, kanban: { open: 4 }, message_count: 2, source: 'cron' }
 ]
 assert.deepEqual(
   [...cleanupTargets(categoryFixture, { category: 'cli', kind: 'category' })].map(row => row.id),

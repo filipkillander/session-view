@@ -96,7 +96,7 @@ fi
 # profile is active: `desktop_plugins_root()` is `get_default_hermes_root() /
 # "desktop-plugins"`. Writing under the profile instead leaves the plugin
 # invisible until something reconciles it.
-desktop_root="$HOME/.hermes/desktop-plugins"
+desktop_root="${HERMES_DESKTOP_PLUGINS_ROOT:-${HERMES_HOME:-$HOME/.hermes}/desktop-plugins}"
 
 # Den enhetliga paketlayouten: Desktop-halvan ligger i `desktop/` inuti
 # plugin-paketet, så `hermes plugins install` publicerar den till

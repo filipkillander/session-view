@@ -13,7 +13,7 @@ description: 'Flat session list for the Hermes Desktop sidebar: one row per sess
   a live word for what each row is doing, counts for open kanban cards and bulk archive by category
   or age. A navigation tool; it reads the session store Hermes already keeps on the machine and
   nothing leaves it. Desktop-only (desktop/plugin.js inside the plugin SDK surface) plus one
-  profile-scoped read-only route; no agent tools, hooks, middleware or env vars.'
+  cross-profile, read-only route; no agent tools, hooks, middleware or env vars.'
 maintainer: Filip Killander
 tier: community
 category: desktop

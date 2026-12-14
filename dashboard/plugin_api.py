@@ -281,7 +281,7 @@ def _collect(
         "recents": grouped["recents"],
         "total": int(_number(payload.get("total"))),
         "profile_totals": payload.get("profile_totals") or {},
-        "errors": payload.get("errors") or [],
+        "errors": _public_errors(payload.get("errors")),
         "count": len(rows),
         "generated_at": time.time(),
     }
@@ -290,6 +290,26 @@ def _collect(
     if len(_cache) > 16:
         _cache.clear()
     return result
+
+
+def _public_errors(errors: object) -> list[str]:
+    """Kärnans felmeddelanden kan bära absoluta state.db-sökvägar. Panelen visar
+    bara antalet, så ytan behöver aldrig mer än en generisk orsak per post."""
+    if not isinstance(errors, list):
+        return []
+
+    out = []
+    for item in errors[:20]:
+        text = str(item)
+        # Klipp bort allt som ser ut som en sökväg eller ett hem.
+        for marker in ('/Users/', '/home/', '/var/folders/', '\\Users\\'):
+            index = text.find(marker)
+            if index != -1:
+                text = text[:index].rstrip(' :,-') + ' <path>'
+                break
+        out.append(text[:200])
+
+    return out
 
 
 @router.get("/health")
@@ -301,7 +321,7 @@ def health() -> dict[str, object]:
 @router.get("/sessions")
 def sessions(
     limit: int = Query(500, ge=1, le=500),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=10_000),
     include_cron: bool = False,
     fresh: bool = False,
     sources: str | None = None,

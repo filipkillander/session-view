@@ -2,6 +2,18 @@
 
 All notable changes follow Semantic Versioning.
 
+## 0.9.6 - 2026-12-14
+
+- **Sektionerna går att fälla ihop.** Vänsterklick på `Needs you`, `Pinned`
+  eller `Recent` fäller sektionen; chevronen visar läget och antalet står kvar.
+  Högerklick öppnar fortfarande vyns meny. Fällningen sparas per maskin
+  (`hermes.desktop.all-sessions.collapsed.v1`), som filtren — det är en
+  layoutvana, inte data.
+- **Ett namn i Inställningar.** Desktop-halvan hette `SessionView` medan paketet
+  heter `all-sessions`, och eftersom raderna paras ihop på namn såg det ut som
+  två plugins. Halvan heter nu samma sak som paketet; flikens text kommer
+  fortfarande från i18n och är oförändrad.
+
 ## 0.9.5 - 2026-12-14
 
 - **Kategorin Kanban räknas nu.** Backend skickar `kanban` som `{open, running,

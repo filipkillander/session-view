@@ -59,7 +59,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'all-sessions'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '0.9.5'
+const VERSION = '0.9.6'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -693,6 +693,31 @@ function writeView(view) {
   }
 }
 
+/**
+ * Sektionerna går att fälla ihop. `Pinned` kan bli lång i en profil med många
+ * pinnade sessioner, och då vill man kunna komma åt `Recent` utan att scrolla.
+ * Tillståndet sparas per maskin, som vyn: det är en layoutvana, inte data.
+ */
+const COLLAPSED_KEY = 'hermes.desktop.all-sessions.collapsed.v1'
+
+function readCollapsed() {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(COLLAPSED_KEY) || '{}')
+
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeCollapsed(next) {
+  try {
+    window.localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next))
+  } catch {
+    /* lagringen kan vara otillgänglig; fällningen gäller då bara den här sessionen */
+  }
+}
+
 /** En rad räknas som "i dag" när dess senaste aktivitet är dagens datum, lokalt. */
 function isToday(seconds) {
   const stamp = Number(seconds || 0) * 1000
@@ -1219,7 +1244,7 @@ function ViewMenu({ categories, families, onChange, onCleanup, onClear, onToggle
   })
 }
 
-function SectionLabel({ categories, children, count, families, onChange, onCleanup, onClear, onToggleFamily, t, tone, view }) {
+function SectionLabel({ categories, children, collapsed, count, families, onChange, onCleanup, onClear, onToggleCollapse, onToggleFamily, t, tone, view }) {
   // "Behöver dig" bär samma varma färg som radens etikett; övriga sektioner
   // använder temaaccenten som appens egna sektionsrubriker.
   const attention = tone === 'attention'
@@ -1229,10 +1254,18 @@ function SectionLabel({ categories, children, count, families, onChange, onClean
       jsx(ContextMenuTrigger, {
         asChild: true,
         children: jsxs('div', {
+          // Vänsterklick fäller sektionen, högerklick öppnar vyns meny — samma
+          // uppdelning som appens egna sektionsrubriker.
           className:
             'flex shrink-0 cursor-default items-center gap-1.5 rounded-[4px] px-2 pb-1 pt-3 leading-none hover:bg-(--ui-control-hover-background)',
+          onClick: onToggleCollapse,
           title: attention ? t('attentionHint') : t('filterHint'),
           children: [
+            jsx(Codicon, {
+              name: collapsed ? 'chevron-right' : 'chevron-down',
+              size: '0.6875rem',
+              className: 'shrink-0 text-(--ui-text-quaternary)'
+            }),
             jsx('span', {
               'aria-hidden': 'true',
               className: `inline-block size-2 shrink-0 rounded-[1px] ${attention ? 'bg-amber-500' : 'bg-(--theme-primary)'}`
@@ -1740,6 +1773,17 @@ function Pane() {
   const [hidden, setHidden] = useState({})
   // Vyn läses en gång per montering: filtren hör till maskinen, inte sessionen.
   const [view, setViewState] = useState(readView())
+  const [collapsed, setCollapsed] = useState(readCollapsed)
+
+  /** Fäll/ihoppfällning per sektion, sparad per maskin. */
+  const toggleSection = useCallback(id => {
+    setCollapsed(current => {
+      const next = { ...current, [id]: !current[id] }
+      writeCollapsed(next)
+
+      return next
+    })
+  }, [])
   // Städningen (bulk-arkivering) är en liten tillståndsmaskin: räkna, bekräfta,
   // arkivera, kvittera. Ingenting arkiveras förrän användaren tryckt Arkivera.
   const [cleanup, setCleanup] = useState(null)
@@ -2279,20 +2323,23 @@ function Pane() {
                 children: [
                   jsx(SectionLabel, {
                     children: t('attention'),
+                    collapsed: Boolean(collapsed.attention),
                     count: rows.attention.length,
                     categories,
                     families,
                     onChange: setView,
                     onCleanup: startCleanup,
                     onClear: clearView,
+                    onToggleCollapse: () => toggleSection('attention'),
                     onToggleFamily: toggleFamily,
                     t,
                     tone: 'attention',
                     view
                   }),
-                  rows.attention.map(item =>
-                    jsx(SessionRow, { row: item.row, status: item.status, ...rowProps }, durableId(item.row))
-                  )
+                  !collapsed.attention &&
+                    rows.attention.map(item =>
+                      jsx(SessionRow, { row: item.row, status: item.status, ...rowProps }, durableId(item.row))
+                    )
                 ]
               })
             : null,
@@ -2301,19 +2348,22 @@ function Pane() {
                 children: [
                   jsx(SectionLabel, {
                     children: t('pinned'),
+                    collapsed: Boolean(collapsed.pinned),
                     count: rows.pinned.length,
                     categories,
                     families,
                     onChange: setView,
                     onCleanup: startCleanup,
                     onClear: clearView,
+                    onToggleCollapse: () => toggleSection('pinned'),
                     onToggleFamily: toggleFamily,
                     t,
                     view
                   }),
-                  rows.pinned.map(item =>
-                    jsx(SessionRow, { row: item.row, status: item.status, ...rowProps }, durableId(item.row))
-                  )
+                  !collapsed.pinned &&
+                    rows.pinned.map(item =>
+                      jsx(SessionRow, { row: item.row, status: item.status, ...rowProps }, durableId(item.row))
+                    )
                 ]
               })
             : null,
@@ -2322,19 +2372,22 @@ function Pane() {
                 children: [
                   jsx(SectionLabel, {
                     children: t('recents'),
+                    collapsed: Boolean(collapsed.recents),
                     count: rows.recents.length,
                     categories,
                     families,
                     onChange: setView,
                     onCleanup: startCleanup,
                     onClear: clearView,
+                    onToggleCollapse: () => toggleSection('recents'),
                     onToggleFamily: toggleFamily,
                     t,
                     view
                   }),
-                  rows.recents.map(item =>
-                    jsx(SessionRow, { row: item.row, status: item.status, ...rowProps }, durableId(item.row))
-                  )
+                  !collapsed.recents &&
+                    rows.recents.map(item =>
+                      jsx(SessionRow, { row: item.row, status: item.status, ...rowProps }, durableId(item.row))
+                    )
                 ]
               })
             : null,
@@ -2436,7 +2489,10 @@ function revealOnceForVersion() {
 
 export default {
   id: 'all-sessions',
-  name: 'SessionView',
+  // Samma namn som paketet. Ett eget visningsnamn här gjorde att appen visade
+  // desktop-halvan och paketet som två olika plugins i Inställningar, eftersom
+  // raderna paras ihop på namn. Flikens text kommer från i18n (`title`).
+  name: 'all-sessions',
   defaultEnabled: true,
   register(ctx) {
     _ctx = ctx

@@ -293,7 +293,7 @@ await pluginModule.evaluate()
 
 const plugin = pluginModule.namespace.default
 assert.equal(plugin.id, 'all-sessions')
-assert.equal(plugin.name, 'SessionView')
+assert.equal(plugin.name, 'all-sessions')
 assert.equal(plugin.defaultEnabled, true)
 
 plugin.register({

@@ -97,6 +97,110 @@ _FIELDS = (
 
 _PREVIEW_LIMIT = 240
 
+# --- wire v2 -----------------------------------------------------------------
+#
+# Det som gör svaret dyrt är inte datan utan dess form: 503 rader × 18 fältnamn
+# är 113 KB rena fältnamn, och `preview` (33 KB) renderas bara som rubrik när
+# `title` saknas. Panelen får därför raderna som positionella arrayer med en
+# kolumnrad som huvud, och bara de värden den faktiskt visar.
+#
+# Formen är versionsmärkt (`v`), så en pane som inte känner den kan fortsätta
+# be om den gamla formen: rutten svarar långt format om klienten inte ber om
+# `wire=2`. Ingenting här ändrar vilka sessioner som svaras — bara hur de skrivs.
+_WIRE_VERSION = 2
+_WIRE_COLUMNS = (
+    "i",  # id
+    "t",  # title
+    "v",  # preview — bara när title är tom, annars ""
+    "p",  # profile
+    "s",  # source
+    "h",  # handoff_platform
+    "l",  # _lineage_root_id
+    "a",  # last_active (heltal sekunder)
+    "m",  # message_count
+    "f",  # flaggor: 1 pinnad, 2 oläst, 4 is_active
+    "k",  # kanban packat: open | running << 10 | waiting << 20
+    "u",  # turn ("working" / "stalled" / "")
+    "g",  # subagents
+)
+
+_FLAG_PINNED = 1
+_FLAG_UNREAD = 2
+_FLAG_ACTIVE = 4
+
+# Tio bitar per kanban-räknare: ett tak långt över vad en session kan bära, och
+# ett värde som ryms i ett litet heltal i stället för ett objekt per rad.
+_KANBAN_BITS = 10
+_KANBAN_MASK = (1 << _KANBAN_BITS) - 1
+
+
+def _kanban_packed(kanban: object) -> int:
+    if not isinstance(kanban, dict):
+        return 0
+
+    def count(name: str) -> int:
+        try:
+            return max(0, min(int(kanban.get(name) or 0), _KANBAN_MASK))
+        except (TypeError, ValueError):
+            return 0
+
+    return count("open") | (count("running") << _KANBAN_BITS) | (count("waiting") << (_KANBAN_BITS * 2))
+
+
+def _wire_row(row: dict[str, object]) -> list[object]:
+    """En rad som positionell array; ordningen är ``_WIRE_COLUMNS``.
+
+    ``preview`` är panelens reservrubrik när ``title`` är tom (``titleOf``) och
+    visas aldrig annars, så den följer bara med när den kan komma att synas.
+    """
+    title = row.get("title") or ""
+    flags = (_FLAG_PINNED if row.get("pinned") else 0) | (_FLAG_UNREAD if row.get("unread") else 0)
+    flags |= _FLAG_ACTIVE if row.get("is_active") else 0
+
+    return [
+        row.get("id") or "",
+        title,
+        "" if title else (row.get("preview") or ""),
+        row.get("profile") or "default",
+        row.get("source") or "",
+        row.get("handoff_platform") or "",
+        row.get("_lineage_root_id") or "",
+        int(_number(row.get("last_active"))),
+        int(_number(row.get("message_count"))),
+        flags,
+        _kanban_packed(row.get("kanban")),
+        row.get("turn") or "",
+        int(_number(row.get("subagents"))),
+    ]
+
+
+def encode_payload(payload: dict[str, object], rows: int = 0) -> dict[str, object]:
+    """Visa svaret i wire v2, med ``recents`` skuret till ``rows`` rader.
+
+    ``rows=0`` betyder "hela fönstret" (städningen sveper sidor och behöver
+    varje rad). Pinnade rader skickas alltid hela: en pinnad session får aldrig
+    falla ur listan bara för att panelens fönster är mindre än kärnans.
+    """
+    pinned = payload.get("pinned")
+    recents = payload.get("recents")
+    pinned_rows = pinned if isinstance(pinned, list) else []
+    recent_rows = recents if isinstance(recents, list) else []
+    window = recent_rows[:rows] if rows else recent_rows
+
+    return {
+        "v": _WIRE_VERSION,
+        "c": list(_WIRE_COLUMNS),
+        "pinned": [_wire_row(row) for row in pinned_rows],
+        "recents": [_wire_row(row) for row in window],
+        "total": payload.get("total", 0),
+        "profile_totals": payload.get("profile_totals") or {},
+        "errors": payload.get("errors") or [],
+        "count": len(pinned_rows) + len(window),
+        "recents_total": len(recent_rows),
+        "has_more": len(window) < len(recent_rows),
+        "generated_at": payload.get("generated_at"),
+    }
+
 
 def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
@@ -326,6 +430,8 @@ def sessions(
     fresh: bool = False,
     sources: str | None = None,
     min_messages: int = Query(1, ge=0, le=100),
+    wire: int = Query(1, ge=1, le=2),
+    rows: int = Query(0, ge=0, le=500),
 ) -> dict[str, object]:
     """Cross-profile session rows: pinned group first, then recent activity.
 
@@ -337,8 +443,14 @@ def sessions(
     as ``sources``: cron runs are their own surface in the sidebar. ``fresh``
     skips the short cache — a user action (pin, refresh) may not wait out the
     TTL.
+
+    ``wire=2`` answers the compact form (:func:`encode_payload`) instead of one
+    object per row; ``rows`` then caps how many unpinned rows travel, which is
+    what keeps the pane's poll inside one cheap read on the plugin-host pipe.
+    Neither one narrows the window the rows are taken from: ``limit``/``offset``
+    still decide that, and every pinned row in it is always answered.
     """
-    return _collect(
+    payload = _collect(
         limit,
         offset,
         include_cron,
@@ -346,3 +458,5 @@ def sessions(
         min_messages,
         fresh,
     )
+
+    return encode_payload(payload, rows) if wire >= 2 else payload

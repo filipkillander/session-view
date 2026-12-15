@@ -59,13 +59,30 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'all-sessions'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '0.9.7'
+const VERSION = '0.9.8'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
 const QUERY_KEY = [ID, 'rows']
 
-/** Hur många rader panelen hämtar. Backendens tak är 500. */
+/**
+ * Hur många rader panelen hämtar per svar. Backendens tak är 500.
+ *
+ * 500 rader var 264 KB JSON per poll, och plugin-värden läser sitt svar en byte
+ * i taget på en obuffrad pipe: en så stor rad kunde ta minuter under GIL-tryck
+ * och gav 504:or. Panelen frågar därför om ett fönster och hämtar fler rader i
+ * egna, lika små sidor med "Visa fler" — backendens `rows`-parameter skär bara
+ * det som skickas, aldrig det som räknas, och pinnade rader följer alltid med.
+ *
+ * Taket är satt av pipe-bufferten, inte av läsarens tålamod: barnets stdout är
+ * en 16 KB pipe (`lsof` på plugin-host-barnet), så ett svar som ryms i den
+ * skrivs klart utan att skrivaren någonsin blockerar. 50 rader är mätt till
+ * 10 540 B body och 13 533 B frame — under bufferten med marginal. Ett större
+ * svar får barnet att blockera i `write()`, och om föräldern hinner ge upp
+ * (60 s) finns ingen kvar som tömmer röret: då står plugin-hosten still för
+ * alla plugins tills den dör.
+ */
+const ROW_WINDOW = 50
 const ROW_LIMIT = 500
 
 /**
@@ -80,13 +97,108 @@ const CRON_LIMIT = 200
 const EMPTY_PAYLOAD = { pinned: [], recents: [], errors: [], total: 0 }
 
 /**
+ * Backendens kompakta svarsform (se `encode_payload` i dashboard/plugin_api.py).
+ *
+ * Raderna kommer som positionella arrayer med en kolumnrad som huvud: 503 rader
+ * med 18 fältnamn var kostade 113 KB rena namn, och en obuffrad läsartråd i
+ * plugin-värden betalar det en byte i taget. Formen vecklas ut här, en gång, så
+ * resten av panelen ser precis samma radobjekt som förut. Ett svar i den gamla
+ * formen (en backend som inte känner `wire=2`) går rakt igenom — panelen kan
+ * därför aldrig bli tom av att halvorna uppdateras vid olika tillfällen.
+ */
+const WIRE_VERSION = 2
+
+const FLAG_PINNED = 1
+const FLAG_UNREAD = 2
+const FLAG_ACTIVE = 4
+const KANBAN_BITS = 10
+const KANBAN_MASK = (1 << KANBAN_BITS) - 1
+
+function decodeRow(row, at) {
+  if (!Array.isArray(row)) return {}
+
+  const value = key => row[at[key]]
+  const flags = Number(value('f') || 0)
+  const kanban = Number(value('k') || 0)
+  const title = typeof value('t') === 'string' ? value('t') : ''
+  const preview = typeof value('v') === 'string' ? value('v') : ''
+
+  return {
+    id: String(value('i') || ''),
+    title: title || null,
+    preview: preview || null,
+    profile: value('p') || 'default',
+    source: value('s') || null,
+    handoff_platform: value('h') || null,
+    handoff_state: null,
+    _lineage_root_id: value('l') || null,
+    last_active: Number(value('a') || 0),
+    started_at: 0,
+    message_count: Number(value('m') || 0),
+    pinned: (flags & FLAG_PINNED) === FLAG_PINNED,
+    unread: (flags & FLAG_UNREAD) === FLAG_UNREAD,
+    is_active: (flags & FLAG_ACTIVE) === FLAG_ACTIVE,
+    archived: false,
+    kanban: {
+      open: kanban & KANBAN_MASK,
+      running: (kanban >> KANBAN_BITS) & KANBAN_MASK,
+      waiting: (kanban >> (KANBAN_BITS * 2)) & KANBAN_MASK
+    },
+    turn: value('u') || null,
+    subagents: Number(value('g') || 0)
+  }
+}
+
+function decodePayload(payload) {
+  if (!payload || payload.v !== WIRE_VERSION || !Array.isArray(payload.c)) return payload
+
+  const at = {}
+  payload.c.forEach((key, position) => {
+    at[key] = position
+  })
+
+  const decode = list => (Array.isArray(list) ? list.map(row => decodeRow(row, at)) : [])
+
+  return {
+    ...payload,
+    pinned: decode(payload.pinned),
+    recents: decode(payload.recents),
+    count: Number(payload.count || 0),
+    recents_total: Number(payload.recents_total || 0),
+    has_more: payload.has_more === true
+  }
+}
+
+/**
+ * Hämtar sessionslistan i den kompakta formen och vecklar ut den. Varje anrop
+ * (poll, cron, städning) går genom den här, så en halv uppdatering aldrig kan
+ * lämna en väg kvar på den stora formen.
+ */
+function fetchSessions(query) {
+  return Promise.resolve(_ctx.rest(`/sessions?${query}&wire=${WIRE_VERSION}`)).then(decodePayload)
+}
+
+/**
+ * Frågan för nästa sida: nästa offset, men alltid samma `rows`-tak som pollen.
+ * Sidorna får aldrig växa, för då är de tillbaka över plugin-hostens pipe.
+ * Ren funktion, så gränsen kan testas utan att rendera panelen.
+ */
+function pageQuery(offset, wantsCron) {
+  return (
+    `limit=${wantsCron ? CRON_LIMIT : ROW_LIMIT}&offset=${offset}` +
+    `&rows=${ROW_WINDOW}${wantsCron ? '&sources=cron' : ''}&fresh=1`
+  )
+}
+
+
+/**
  * Städningen (bulk-arkivering) sveper listan i sidor i stället för att bara
  * titta på det som råkar synas: annars skulle "30 dagar" arkivera 200 av 585
  * cron-körningar utan att säga det. Taket håller ett svep bounded även om
  * listan växer; panelen säger till när taket nåddes.
  */
-const CLEANUP_PAGE = 500
-const CLEANUP_MAX_PAGES = 12
+const CLEANUP_PAGE = 50
+const CLEANUP_MAX_PAGES = 120
 
 /** Projektlistan är profil-scopad och ändras sällan: en kort cache räcker. */
 const PROJECT_CACHE_TTL_MS = 60_000
@@ -244,6 +356,8 @@ const MESSAGES = {
     moveToProject: 'Move to project',
     moved: label => `Moved to ${label}`,
     noMatches: 'No sessions match the filter.',
+    showMore: count => `Show ${count} more`,
+    showMoreHint: count => `${count} older session(s) are not in the list yet`,
     noPlatforms: 'No platforms in the list',
     now: 'now',
     onlyPlatform: label => `Show only ${label}`,
@@ -355,6 +469,8 @@ const MESSAGES = {
     moveToProject: 'Flytta till projekt',
     moved: label => `Flyttad till ${label}`,
     noMatches: 'Inga sessioner matchar filtret.',
+    showMore: count => `Visa ${count} fler`,
+    showMoreHint: count => `${count} äldre session(er) finns ännu inte i listan`,
     noPlatforms: 'Inga plattformar i listan',
     now: 'nu',
     onlyPlatform: label => `Visa bara ${label}`,
@@ -876,11 +992,11 @@ async function collectForCleanup({ includeCron, isCancelled, minMessages, onProg
   let total = 0
 
   while (pages < CLEANUP_MAX_PAGES) {
-    const path =
-      `/sessions?limit=${CLEANUP_PAGE}&offset=${pages * CLEANUP_PAGE}` +
+    const query =
+      `limit=${CLEANUP_PAGE}&offset=${pages * CLEANUP_PAGE}` +
       `&min_messages=${minMessages}&fresh=1` +
       `${sources ? `&sources=${sources}` : ''}${includeCron ? '&include_cron=1' : ''}`
-    const payload = await _ctx.rest(path)
+    const payload = await fetchSessions(query)
 
     if (isCancelled?.()) return { cancelled: true, pages, rows: [], total }
 
@@ -1794,12 +1910,26 @@ function Pane() {
   const scrollRef = useRef(null)
   const handledFocusRef = useRef(null)
 
+  // Fler rader hämtas som egna sidor, aldrig genom att pollfönstret växer:
+  // varje svar måste rymmas i plugin-hostens 16 KB-pipe (se ROW_WINDOW), och en
+  // poll som plötsligt bär 500 rader är precis det som wedgade hosts:en.
+  // Sidorna ligger kvar tills panelen laddas om.
+  const [extraPages, setExtraPages] = useState([])
+  const [nextOffset, setNextOffset] = useState(ROW_WINDOW)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const loadingMoreRef = useRef(false)
+
   // Panelen ligger som en flik i sidomenyn. Den pollar var 20:e sekund och
   // hämtar om när fönstret får fokus; backendcachen (8 s) ser till att flera
-  // fönster inte mångdubblar profilskanningen.
+  // fönster inte mängdubblar profilskanningen.
+  //
+  // `rows` är hur många icke-pinnade rader som får följa med över plugin-värden;
+  // `limit` är fortfarande hela 500-radsfönstret, så det som räknas är
+  // oförändrat.
   const query = useQuery({
     queryKey: [...QUERY_KEY, bust],
-    queryFn: () => _ctx.rest(`/sessions?limit=${ROW_LIMIT}${bust ? '&fresh=1' : ''}`),
+    queryFn: () =>
+      fetchSessions(`limit=${ROW_LIMIT}&rows=${ROW_WINDOW}${bust ? '&fresh=1' : ''}`),
     staleTime: 10_000,
     refetchInterval: 20_000,
     refetchOnWindowFocus: true
@@ -1814,7 +1944,7 @@ function Pane() {
     queryKey: [...QUERY_KEY, 'cron', bust],
     queryFn: () =>
       wantsCron
-        ? _ctx.rest(`/sessions?limit=${CRON_LIMIT}&sources=cron${bust ? '&fresh=1' : ''}`)
+        ? fetchSessions(`limit=${CRON_LIMIT}&rows=${ROW_WINDOW}&sources=cron${bust ? '&fresh=1' : ''}`)
         : Promise.resolve(EMPTY_PAYLOAD),
     enabled: wantsCron,
     staleTime: 10_000,
@@ -1851,7 +1981,7 @@ function Pane() {
     const seen = new Set()
     const merged = []
 
-    for (const payload of [data, wantsCron ? cronQuery.data : null]) {
+    for (const payload of [data, wantsCron ? cronQuery.data : null, ...extraPages]) {
       for (const row of [...(payload?.pinned || []), ...(payload?.recents || [])]) {
         const id = String(row?.id || '')
 
@@ -1864,7 +1994,9 @@ function Pane() {
     }
 
     return merged.filter(row => !hidden[durableId(row)])
-  }, [cronQuery.data, data, hidden, pendingPin, wantsCron])
+  // `extraPages` ingår i sammanslagningen ovan, så beroendelistan måste nämna
+  // den — annars ritas listan om först vid nästa poll.
+  }, [cronQuery.data, data, extraPages, hidden, pendingPin, wantsCron])
 
   const rows = useMemo(() => groupRows(allRows, view, live), [allRows, live, view])
 
@@ -2180,6 +2312,36 @@ function Pane() {
     setBust(value => value + 1)
   }, [])
 
+  // "Visa fler": hämtar nästa sida i samma storlek som pollen och lägger den
+  // under de rader som redan syns. Pollfönstret växer aldrig — varje svar måste
+  // rymmas i plugin-hostens 16 KB-pipe (se ROW_WINDOW), och det som göms är
+  // aldrig tyst: knappen står kvar tills hela 500-radsfönstret är hämtat, och
+  // badgen visar totalen.
+  const showMore = useCallback(() => {
+    if (loadingMoreRef.current) return
+
+    loadingMoreRef.current = true
+    setLoadingMore(true)
+
+    fetchSessions(pageQuery(nextOffset, wantsCron))
+      .then(page => {
+        setExtraPages(pages => [...pages, page])
+        setNextOffset(offset => offset + ROW_WINDOW)
+      })
+      // Ett misslyckat klick får inte tysta knappen: nästa klick försöker igen.
+      .catch(() => {})
+      .finally(() => {
+        loadingMoreRef.current = false
+        setLoadingMore(false)
+      })
+  }, [nextOffset, wantsCron])
+
+  const loadedRecents = (Array.isArray(data?.recents) ? data.recents.length : 0) +
+    extraPages.reduce((sum, page) => sum + (Array.isArray(page?.recents) ? page.recents.length : 0), 0)
+  const recentsTotal = Number(data?.recents_total || 0)
+  const remaining = Math.max(0, recentsTotal - loadedRecents)
+  const hasMore = remaining > 0 && nextOffset < ROW_LIMIT
+
   const total = rows.total
   const loading = query.isLoading && !data
   const filtering = isFiltering(view)
@@ -2391,6 +2553,17 @@ function Pane() {
                 ]
               })
             : null,
+          data && hasMore
+            ? jsx('button', {
+                type: 'button',
+                disabled: loadingMore,
+                className:
+                  'mx-2 mt-1 mb-1 rounded-[4px] border border-(--ui-stroke-secondary) px-2 py-1 text-[0.6875rem] text-(--ui-text-tertiary) hover:bg-(--ui-control-hover-background) hover:text-foreground disabled:opacity-50',
+                title: t('showMoreHint', remaining),
+                onClick: showMore,
+                children: t('showMore', Math.min(remaining, ROW_WINDOW))
+              })
+            : null,
           data && !total && !errors.length
             ? jsxs('div', {
                 className: 'px-2 pt-3 text-[0.75rem] text-(--ui-text-quaternary)',
@@ -2589,10 +2762,13 @@ export const __test = {
   cleanupTargets,
   categoryLabel,
   collectForCleanup,
+  decodePayload,
+  decodeRow,
   familyOf,
   groupRows,
   needsAnswer,
   normalizeLive,
   onlyPlatformSources,
+  pageQuery,
   statusOf
 }

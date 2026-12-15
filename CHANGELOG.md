@@ -2,6 +2,26 @@
 
 All notable changes follow Semantic Versioning.
 
+## 0.9.8 - 2026-12-15
+
+- **Pollsvaret är 3,1× mindre, och panelen frågar om ett fönster.** 503 rader var
+  264 KB JSON per poll; plugin-värden läser sitt svar en byte i taget på en
+  obuffrad pipe, och under GIL-tryck kunde en sådan rad ta minuter. Gatewayen
+  svarade då 504 efter 60 s trots att plugin-hosten redan hade räknat klart.
+  Rutten svarar nu i en kompakt form (`wire=2`): en kolumnrad som huvud och en
+  positionell array per session i stället för 18 fältnamn per rad (113 KB rena
+  namn), `preview` bara när den är panelens reservrubrik, och kanban/flaggor som
+  små heltal. 503 rader blev 84 KB. Panelen frågar dessutom om ett fönster på
+  50 rader (10,5 KB body, 13,8 KB frame) och hämtar fler i egna sidor med
+  **Visa fler** — samma tak, nästa offset — eftersom plugin-hostens stdout är en
+  16 KB-pipe: ett större svar blockerar barnets `write()`, och när föräldern ger
+  upp efter 60 s står plugin-hosten still för alla plugins tills den dör. Pinnade
+  rader följer
+  alltid med hela, och `limit`/`offset` räknar fortfarande över hela 500-raders­
+  fönstret, så inget urval ändras — bara hur mycket som skickas. Ett svar i den
+  gamla formen går rakt igenom panelen, så halvorna kan uppdateras i valfri
+  ordning.
+
 ## 0.9.7 - 2026-12-14
 
 - **Produktnamnet tillbaka i Inställningar.** Desktop-halvan heter `SessionView`

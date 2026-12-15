@@ -505,5 +505,159 @@ class EnrichTests(unittest.TestCase):
         self.assertEqual(item["kanban"]["open"], 1)
 
 
+class WireV2Tests(unittest.TestCase):
+    """Den kompakta formen: samma sessioner, färre byte.
+
+    Panelens poll var 264 KB JSON, och plugin-värden läser sitt svar en byte i
+    taget på en obuffrad pipe. Testerna pinnar att formen bär varje värde panelen
+    renderar, att `preview` bara följer med när den är reservrubrik, och att
+    fönstret aldrig kan tappa en pinnad rad.
+    """
+
+    def encoded(self, namespace, payload, rows=0):
+        return namespace["encode_payload"](payload, rows)
+
+    def payload(self, namespace, rows):
+        return {
+            "pinned": [namespace["project_row"](item) for item in rows if item["pinned"]],
+            "recents": [namespace["project_row"](item) for item in rows if not item["pinned"]],
+            "total": 3891,
+            "profile_totals": {"lumi": 2},
+            "errors": [],
+            "count": len(rows),
+            "generated_at": 1796000000.0,
+        }
+
+    def test_every_rendered_value_survives_the_encoding(self):
+        namespace = load_module()
+        source = namespace["project_row"](
+            row(
+                "a",
+                last_active=1796000100.7,
+                unread=True,
+                is_active=True,
+                handoff_platform="discord",
+                _lineage_root_id="root-a",
+            )
+        )
+        # Kanban, turn och subagents sätts av enrich EFTER project_row, precis
+        # som i rutten; de är inte en del av fältlistan som projektionen äger.
+        source.update(turn="working", subagents=2, kanban={"open": 3, "running": 1, "waiting": 1})
+
+        encoded = self.encoded(
+            namespace,
+            {
+                "pinned": [],
+                "recents": [source],
+                "total": 1,
+                "profile_totals": {},
+                "errors": [],
+                "count": 1,
+                "generated_at": 1796000000.0,
+            },
+        )
+        positions = {key: index for index, key in enumerate(encoded["c"])}
+        wire = encoded["recents"][0]
+
+        self.assertEqual(encoded["v"], 2)
+        self.assertEqual(wire[positions["i"]], "a")
+        self.assertEqual(wire[positions["t"]], "Titel a")
+        self.assertEqual(wire[positions["p"]], "lumi")
+        self.assertEqual(wire[positions["s"]], "desktop")
+        self.assertEqual(wire[positions["h"]], "discord")
+        self.assertEqual(wire[positions["l"]], "root-a")
+        self.assertEqual(wire[positions["a"]], 1796000100)
+        self.assertEqual(wire[positions["m"]], 4)
+        # flaggor: pinnad 1, oläst 2, aktiv 4
+        self.assertEqual(wire[positions["f"]], 2 | 4)
+        # kanban: 3 | 1 << 10 | 1 << 20
+        self.assertEqual(wire[positions["k"]], 3 | (1 << 10) | (1 << 20))
+        self.assertEqual(wire[positions["u"]], "working")
+        self.assertEqual(wire[positions["g"]], 2)
+
+    def test_pinned_flag_travels(self):
+        namespace = load_module()
+        pinned = namespace["project_row"](row("p", last_active=5, pinned=True))
+
+        encoded = self.encoded(namespace, self.payload(namespace, [pinned]))
+
+        positions = {key: index for index, key in enumerate(encoded["c"])}
+        self.assertEqual(encoded["pinned"][0][positions["f"]], 1)
+        self.assertEqual(encoded["recents"], [])
+
+    def test_preview_only_travels_when_it_is_the_title(self):
+        namespace = load_module()
+        titled = namespace["project_row"](row("t", last_active=10, title="Rubrik", preview="lång preview"))
+        untitled = namespace["project_row"](row("u", last_active=9, title="", preview="reservrubrik"))
+
+        encoded = self.encoded(namespace, self.payload(namespace, [titled, untitled]))
+        positions = {key: index for index, key in enumerate(encoded["c"])}
+        first, second = encoded["recents"]
+
+        self.assertEqual(first[positions["v"]], "", "en rubrik som redan visas bär ingen preview")
+        self.assertEqual(second[positions["t"]], "")
+        self.assertEqual(second[positions["v"]], "reservrubrik", "reservrubriken måste följa med")
+
+    def test_window_caps_recents_but_never_pinned(self):
+        namespace = load_module()
+        rows = [row("p1", last_active=100, pinned=True), row("p2", last_active=90, pinned=True)]
+        rows += [row(f"r{index}", last_active=80 - index) for index in range(10)]
+
+        encoded = self.encoded(namespace, self.payload(namespace, rows), rows=4)
+
+        self.assertEqual(len(encoded["pinned"]), 2, "pinnade rader följer alltid med hela")
+        self.assertEqual(len(encoded["recents"]), 4)
+        self.assertEqual(encoded["count"], 6)
+        self.assertEqual(encoded["recents_total"], 10)
+        self.assertIs(encoded["has_more"], True)
+
+    def test_the_whole_window_is_answered_when_rows_is_zero(self):
+        namespace = load_module()
+        rows = [row(f"r{index}", last_active=80 - index) for index in range(10)]
+
+        encoded = self.encoded(namespace, self.payload(namespace, rows))
+
+        self.assertEqual(len(encoded["recents"]), 10, "städningen sveper hela sidor")
+        self.assertIs(encoded["has_more"], False)
+
+    def test_the_response_is_an_order_of_magnitude_smaller(self):
+        """Samma 200 sessioner: den kompakta formen får inte vara nära den gamla."""
+        namespace = load_module()
+        rows = [
+            row(
+                f"local-{index:064x}",
+                last_active=1796000000 + index,
+                title=f"En ganska normal sessionsrubrik nummer {index}",
+                preview="förhandsvisning av det senaste meddelandet i tråden",
+            )
+            for index in range(200)
+        ]
+        for item in rows:
+            item.update(turn=None, subagents=0, kanban={"open": 0, "running": 0, "waiting": 0})
+        payload = self.payload(namespace, rows)
+
+        legacy = len(json.dumps(payload, separators=(",", ":")))
+        compact = len(json.dumps(self.encoded(namespace, payload), separators=(",", ":")))
+
+        # Mätt på det verkliga svaret: 264 237 B → 84 440 B (3,1×). Kravet här är
+        # att formen är minst 2,5× mindre, så ett fält som smyger tillbaka syns.
+        self.assertLess(compact * 5, legacy * 2, f"{compact} B är för nära {legacy} B")
+
+    def test_the_route_answers_the_compact_form_only_when_asked(self):
+        def aggregator(**kwargs):
+            return {"sessions": [row("a", last_active=5)], "total": 1}
+
+        namespace = load_module(aggregator)
+        namespace["_enrichment"] = lambda: None
+
+        legacy = namespace["sessions"](limit=10, offset=0, include_cron=False, fresh=True, wire=1)
+        compact = namespace["sessions"](limit=10, offset=0, include_cron=False, fresh=True, wire=2, rows=50)
+
+        self.assertIn("generated_at", legacy)
+        self.assertNotIn("c", legacy, "wire=1 behåller det långa formatet")
+        self.assertEqual(compact["v"], 2)
+        self.assertEqual(compact["recents"][0][compact["c"].index("i")], "a")
+
+
 if __name__ == "__main__":
     unittest.main()

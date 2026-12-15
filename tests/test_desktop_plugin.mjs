@@ -735,7 +735,7 @@ store.set(VIEW_KEY, JSON.stringify({ ...VIEW_DEFAULT_JSON, cron: true }))
 const cronTree = pane.render()
 const cronText = flatText(cronTree)
 assert.ok(
-  calls.some(call => call.kind === 'rest' && call.path.includes('limit=200&sources=cron')),
+  calls.some(call => call.kind === 'rest' && call.path.includes('limit=200&rows=50&sources=cron')),
   'cron hämtas i eget fönster'
 )
 assert.ok(cronText.includes('Cron-körning'), 'cron-raden renderas')
@@ -1044,7 +1044,8 @@ plugin.register({
   registerMany() {},
   rest: path => {
     const offset = Number((path.match(/offset=(\d+)/) || [])[1] || 0)
-    const size = offset === 0 ? 500 : 3
+    const limit = Number((path.match(/limit=(\d+)/) || [])[1] || 0)
+    const size = Math.max(0, Math.min(limit, 503 - offset))
     const pageRows = Array.from({ length: size }, (_, index) => ({
       id: `p${offset + index}`,
       source: 'desktop'
@@ -1054,7 +1055,7 @@ plugin.register({
   }
 })
 const sweep = await collectForCleanup({ minMessages: 0 })
-assert.equal(sweep.pages, 2, 'sveper tills sidan är kortare än limit')
+assert.equal(sweep.pages, 11, 'sveper tills sidan är kortare än limit')
 assert.equal(sweep.rows.length, 503, 'varje rad en gång')
 assert.equal(sweep.capped, false, 'taket nåddes inte')
 
@@ -1199,3 +1200,74 @@ assert.equal(grouped.pinned.map(item => item.row.id).join(','), 'p')
 assert.equal(grouped.recents.map(item => item.row.id).join(','), 'r')
 assert.equal(grouped.total, 3)
 assert.equal(grouped.all, 3)
+
+// ── Wire v2: den kompakta formen ───────────────────────────────────────────
+// Backendens svar är positionella arrayer med en kolumnrad som huvud (se
+// encode_payload i dashboard/plugin_api.py). Panelen vecklar ut dem en gång,
+// och ett svar i den gamla formen måste gå rakt igenom — annars blir panelen
+// tom när bara ena halvan är uppdaterad.
+
+const { decodePayload, decodeRow } = pluginModule.namespace.__test
+
+const wireColumns = ['i', 't', 'v', 'p', 's', 'h', 'l', 'a', 'm', 'f', 'k', 'u', 'g']
+const wireBody = {
+  v: 2,
+  c: wireColumns,
+  pinned: [['pinned-1', 'Pinnad', '', 'lumi', 'desktop', '', '', 1796000000, 4, 1, 0, '', 0]],
+  recents: [
+    ['recent-1', '', 'rubrik från preview', 'igor', 'discord', 'discord', '', 1796000100, 9, 2 | 4, 3 | (1 << 20), 'working', 2],
+    ['recent-2', 'Mejltråd', '', 'lumi', 'email', '', 'root-2', 1796000200, 1, 0, 0, '', 0]
+  ],
+  total: 3891,
+  errors: [],
+  count: 3,
+  recents_total: 491,
+  has_more: true,
+  generated_at: 1796000300
+}
+
+const decoded = decodePayload(wireBody)
+
+assert.equal(decoded.v, 2, 'versionen behålls')
+assert.equal(decoded.total, 3891, 'total räknas av backend, inte av raderna')
+assert.equal(decoded.recents_total, 491)
+assert.equal(decoded.has_more, true)
+assert.equal(decoded.pinned.length, 1)
+assert.equal(decoded.recents.length, 2)
+
+const [first, second] = decoded.recents
+assert.equal(first.id, 'recent-1')
+assert.equal(first.title, null, 'tom rubrik blir null, som i den gamla formen')
+assert.equal(first.preview, 'rubrik från preview', 'preview bärs när den är reservrubrik')
+assert.equal(first.profile, 'igor')
+assert.equal(first.source, 'discord')
+assert.equal(first.handoff_platform, 'discord', 'handoff avgör plattformsikonen')
+assert.equal(first.last_active, 1796000100)
+assert.equal(first.message_count, 9)
+assert.equal(first.unread, true, 'flagga 2 = oläst')
+assert.equal(first.is_active, true, 'flagga 4 = aktiv')
+assert.equal(first.pinned, false)
+assert.equal(first.kanban.open, 3, 'kanban packas upp igen: open')
+assert.equal(first.kanban.running, 0, 'kanban: running')
+assert.equal(first.kanban.waiting, 1, 'kanban: waiting')
+assert.equal(first.turn, 'working')
+assert.equal(first.subagents, 2)
+
+assert.equal(second.title, 'Mejltråd')
+assert.equal(second.preview, null, 'preview följer inte med när rubriken finns')
+assert.equal(second._lineage_root_id, 'root-2')
+assert.equal(second.kanban.open + second.kanban.running + second.kanban.waiting, 0,
+  'en rad utan kort har noll kort')
+
+// Den gamla formen (en backend utan wire=2) får aldrig tolkas som v2.
+const legacyPayload = { pinned: [], recents: [{ id: 'x' }], total: 1, errors: [] }
+assert.equal(decodePayload(legacyPayload), legacyPayload, 'okänd form går rakt igenom')
+assert.equal(decodePayload(null), null)
+assert.equal(Object.keys(decodeRow('inte en rad', { i: 0 })).length, 0, 'en trasig rad blir en tom rad')
+
+// Nästa sida ("Visa fler") har alltid pollens tak: offset flyttas, `rows` gör
+// det inte. Ett växande fönster skulle lägga svaret över plugin-hostens 16 KB-pipe.
+const { pageQuery } = pluginModule.namespace.__test
+assert.equal(pageQuery(50, false), 'limit=500&offset=50&rows=50&fresh=1')
+assert.equal(pageQuery(100, true), 'limit=200&offset=100&rows=50&sources=cron&fresh=1')
+assert.ok(pageQuery(450, false).includes('rows=50'), 'sidan växer aldrig över pollens tak')

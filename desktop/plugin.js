@@ -59,7 +59,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'all-sessions'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '0.9.8'
+const VERSION = '0.9.9'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -84,6 +84,16 @@ const QUERY_KEY = [ID, 'rows']
  */
 const ROW_WINDOW = 50
 const ROW_LIMIT = 500
+
+/**
+ * Fönstret är dimensionerat för ROW_WINDOW recents *plus* PINNED_BUDGET pinnade
+ * rader. `rows` kapar aldrig pinnade rader, så varje pinnad rad utöver budgeten
+ * tas från recents i stället (`pageRows`): summan — och därmed svarets storlek —
+ * står stilla även när antalet pinnade växer. MIN_PAGE_WINDOW är golvet, så en
+ * extremt stor pin-lista ger fler klick men aldrig ett tomt svar.
+ */
+const PINNED_BUDGET = 12
+const MIN_PAGE_WINDOW = 10
 
 /**
  * Cron-körningar hämtas i ett eget, mindre fönster. De är hundratals per dygn
@@ -181,13 +191,105 @@ function fetchSessions(query) {
 /**
  * Frågan för nästa sida: nästa offset, men alltid samma `rows`-tak som pollen.
  * Sidorna får aldrig växa, för då är de tillbaka över plugin-hostens pipe.
+ * `rows` är den aktiva vyns fönster (`pageRows`), så en växande pin-lista tar
+ * plats från recents i stället för att göra svaret större.
  * Ren funktion, så gränsen kan testas utan att rendera panelen.
  */
-function pageQuery(offset, wantsCron) {
+function pageQuery(offset, wantsCron, rows = ROW_WINDOW) {
   return (
     `limit=${wantsCron ? CRON_LIMIT : ROW_LIMIT}&offset=${offset}` +
-    `&rows=${ROW_WINDOW}${wantsCron ? '&sources=cron' : ''}&fresh=1`
+    `&rows=${rows}${wantsCron ? '&sources=cron' : ''}&fresh=1`
   )
+}
+
+/** Hur många recents ett svar får be om, givet hur många pinnade rader som
+ *  följer med i samma svar utan att `rows` rör dem. */
+function pageRows(pinnedCount) {
+  const pinned = Number(pinnedCount)
+  const extra = Number.isFinite(pinned) ? Math.max(0, pinned - PINNED_BUDGET) : 0
+
+  return Math.max(MIN_PAGE_WINDOW, ROW_WINDOW - extra)
+}
+
+/** Vyernas `limit`: cron hämtas i ett mindre fönster än huvudlistan, så deras
+ *  sista sida ligger på olika offset. */
+function viewLimit(wantsCron) {
+  return wantsCron ? CRON_LIMIT : ROW_LIMIT
+}
+
+/**
+ * Sidläget är nyckat per vy, inte per panel.
+ *
+ * Huvudlistan och cron-listan är två egna frågor med egna `limit`-fönster. En
+ * gemensam `nextOffset` lät den ena vyns sidor flytta den andras startpunkt —
+ * efter en huvud-sida (offset 100) började första cron-sidan på 100, så
+ * cron-raderna 50–99 hämtades aldrig — och en gemensam `extraPages` lade
+ * cron-sidorna kvar i den sammanslagna listan när vyn byttes. En nyckel per vy
+ * gör båda omöjliga, och en vy som man byter tillbaka till har kvar sina sidor.
+ */
+const PAGING_EMPTY = {}
+
+function pagingView(paging, wantsCron) {
+  const view = paging && paging[wantsCron ? 'cron' : 'main']
+
+  return view && Array.isArray(view.pages) ? view : { nextOffset: null, pages: [] }
+}
+
+/** Var vyns nästa sida börjar: efter de rader vyns egen poll faktiskt gav. */
+function pagingNext(paging, wantsCron, pollRecents) {
+  const view = pagingView(paging, wantsCron)
+
+  if (typeof view.nextOffset === 'number') return view.nextOffset
+
+  return Math.max(0, Number(pollRecents) || 0)
+}
+
+/** Lägger en hämtad sida i den vys fack som *bad* om den. */
+function pagingAdd(paging, wantsCron, page, nextOffset) {
+  const view = pagingView(paging, wantsCron)
+
+  return {
+    ...PAGING_EMPTY,
+    ...(paging || {}),
+    [wantsCron ? 'cron' : 'main']: {
+      nextOffset: Math.max(0, Number(nextOffset) || 0),
+      pages: [...view.pages, page]
+    }
+  }
+}
+
+/**
+ * Svaren panelen får slå ihop: huvudlistans poll och dess sidor, plus
+ * cron-listans poll och sidor bara när vyn ber om cron. Pinnade rader följer
+ * med i varje svar, så listan är komplett även utan sidorna.
+ */
+function pagingPayloads(paging, data, cronData, wantsCron) {
+  const payloads = [data, ...pagingView(paging, false).pages]
+
+  return wantsCron ? [...payloads, cronData, ...pagingView(paging, true).pages] : payloads
+}
+
+/**
+ * Hur många rader vyn har kvar att hämta: vyns egen `recents_total` minus de
+ * *unika* id:n som redan laddats ur samma vy.
+ *
+ * Sidorna kan överlappa — listan skiftar när en session får aktivitet — och en
+ * dubblett får aldrig räknas som ny data. Gjorde den det stannade knappen med en
+ * ofullständig lista som såg fullständig ut.
+ */
+function pagingRemaining(payload, pages) {
+  const total = Math.max(0, Number(payload?.recents_total) || 0)
+  const seen = new Set()
+
+  for (const list of [payload?.recents, ...(pages || []).map(page => page?.recents)]) {
+    for (const row of Array.isArray(list) ? list : []) {
+      const id = String(row?.id || '')
+
+      if (id) seen.add(id)
+    }
+  }
+
+  return Math.max(0, total - seen.size)
 }
 
 
@@ -1913,9 +2015,9 @@ function Pane() {
   // Fler rader hämtas som egna sidor, aldrig genom att pollfönstret växer:
   // varje svar måste rymmas i plugin-hostens 16 KB-pipe (se ROW_WINDOW), och en
   // poll som plötsligt bär 500 rader är precis det som wedgade hosts:en.
-  // Sidorna ligger kvar tills panelen laddas om.
-  const [extraPages, setExtraPages] = useState([])
-  const [nextOffset, setNextOffset] = useState(ROW_WINDOW)
+  // Sidläget är nyckat per vy (`pagingView`), så en sida kan aldrig flytta den
+  // andra vyns startpunkt eller ligga kvar i en vy den inte hör till.
+  const [paging, setPaging] = useState(PAGING_EMPTY)
   const [loadingMore, setLoadingMore] = useState(false)
   const loadingMoreRef = useRef(false)
 
@@ -1981,7 +2083,7 @@ function Pane() {
     const seen = new Set()
     const merged = []
 
-    for (const payload of [data, wantsCron ? cronQuery.data : null, ...extraPages]) {
+    for (const payload of pagingPayloads(paging, data, cronQuery.data, wantsCron)) {
       for (const row of [...(payload?.pinned || []), ...(payload?.recents || [])]) {
         const id = String(row?.id || '')
 
@@ -1994,9 +2096,9 @@ function Pane() {
     }
 
     return merged.filter(row => !hidden[durableId(row)])
-  // `extraPages` ingår i sammanslagningen ovan, så beroendelistan måste nämna
-  // den — annars ritas listan om först vid nästa poll.
-  }, [cronQuery.data, data, extraPages, hidden, pendingPin, wantsCron])
+  // `paging` (sidorna) ingår i sammanslagningen ovan, så beroendelistan måste
+  // nämna den — annars ritas listan om först vid nästa poll.
+  }, [cronQuery.data, data, hidden, paging, pendingPin, wantsCron])
 
   const rows = useMemo(() => groupRows(allRows, view, live), [allRows, live, view])
 
@@ -2317,30 +2419,43 @@ function Pane() {
   // rymmas i plugin-hostens 16 KB-pipe (se ROW_WINDOW), och det som göms är
   // aldrig tyst: knappen står kvar tills hela 500-radsfönstret är hämtat, och
   // badgen visar totalen.
+  // Den aktiva vyns egna svar och sidläge. Cron-vyn räknar cron-listan och
+  // cron-listans total — aldrig huvudlistans. Pollens fönster är ROW_WINDOW;
+  // sidorna ber om `pageRows`, så en växande pin-lista tar plats från recents i
+  // stället för att göra svaret större än pollen.
+  const activeData = wantsCron ? cronQuery.data || null : data
+  const activePages = pagingView(paging, wantsCron).pages
+  const activeRows = pageRows(Array.isArray(activeData?.pinned) ? activeData.pinned.length : 0)
+  const nextPage = pagingNext(
+    paging,
+    wantsCron,
+    Array.isArray(activeData?.recents) ? activeData.recents.length : 0
+  )
+  const remaining = pagingRemaining(activeData, activePages)
+  const hasMore = remaining > 0 && nextPage < viewLimit(wantsCron)
+
   const showMore = useCallback(() => {
     if (loadingMoreRef.current) return
 
     loadingMoreRef.current = true
     setLoadingMore(true)
 
-    fetchSessions(pageQuery(nextOffset, wantsCron))
+    // Offseten och fönstret läses upp, och sidan landar i den vys fack som bad
+    // om den — även om vyn byttes medan svaret var på väg. Ett misslyckat klick
+    // får inte tysta knappen: nästa klick försöker igen.
+    const offset = nextPage
+    const rows = activeRows
+
+    fetchSessions(pageQuery(offset, wantsCron, rows))
       .then(page => {
-        setExtraPages(pages => [...pages, page])
-        setNextOffset(offset => offset + ROW_WINDOW)
+        setPaging(current => pagingAdd(current, wantsCron, page, offset + rows))
       })
-      // Ett misslyckat klick får inte tysta knappen: nästa klick försöker igen.
       .catch(() => {})
       .finally(() => {
         loadingMoreRef.current = false
         setLoadingMore(false)
       })
-  }, [nextOffset, wantsCron])
-
-  const loadedRecents = (Array.isArray(data?.recents) ? data.recents.length : 0) +
-    extraPages.reduce((sum, page) => sum + (Array.isArray(page?.recents) ? page.recents.length : 0), 0)
-  const recentsTotal = Number(data?.recents_total || 0)
-  const remaining = Math.max(0, recentsTotal - loadedRecents)
-  const hasMore = remaining > 0 && nextOffset < ROW_LIMIT
+  }, [activeRows, nextPage, wantsCron])
 
   const total = rows.total
   const loading = query.isLoading && !data
@@ -2561,7 +2676,7 @@ function Pane() {
                   'mx-2 mt-1 mb-1 rounded-[4px] border border-(--ui-stroke-secondary) px-2 py-1 text-[0.6875rem] text-(--ui-text-tertiary) hover:bg-(--ui-control-hover-background) hover:text-foreground disabled:opacity-50',
                 title: t('showMoreHint', remaining),
                 onClick: showMore,
-                children: t('showMore', Math.min(remaining, ROW_WINDOW))
+                children: t('showMore', Math.min(remaining, activeRows))
               })
             : null,
           data && !total && !errors.length
@@ -2770,5 +2885,11 @@ export const __test = {
   normalizeLive,
   onlyPlatformSources,
   pageQuery,
+  pageRows,
+  pagingAdd,
+  pagingNext,
+  pagingPayloads,
+  pagingRemaining,
+  pagingView,
   statusOf
 }

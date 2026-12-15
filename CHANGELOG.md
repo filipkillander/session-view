@@ -2,6 +2,33 @@
 
 All notable changes follow Semantic Versioning.
 
+## 0.9.9 - 2026-12-15
+
+- **Sidläget är nyckat per vy.** `extraPages` och `nextOffset` delades mellan
+  huvudlistan och cron-listan: efter en huvud-sida (offset 100) började första
+  cron-sidan på 100, så cron-raderna 50–99 hämtades aldrig, och cron-sidor låg
+  kvar i den sammanslagna listan när vyn byttes tillbaka. Varje vy har nu sitt
+  eget fack — egna sidor, egen nästa offset och sitt eget `limit`-fönster (500
+  respektive 200) — och en vy man återvänder till har kvar sina sidor.
+- **`remaining` räknar unika id:n mot den aktiva vyens `recents_total`.** Gamla
+  revisionen räknade rå sidlängd mot *huvudlistans* total, så en cron-visning
+  visade fel kvarvarande siffra, och dubbletter (sidor som överlappar när listan
+  skiftar) lät knappen stanna med en ofullständig lista som såg fullständig ut.
+- **Sidfönstret växer inte med pin-listan.** `rows` kapar aldrig pinnade rader,
+  så ett svar växte med antalet pinnade mot plugin-hostens 16 KB-pipe (marginalen
+  var ~2,5 KB). Varje pinnad rad utöver budgeten (12) tas nu från recents i
+  stället (`pageRows`, golv 10): summan — och därmed svarets storlek — står
+  stilla upp till 52 pinnade rader. Pollfönstret är orörd: att kapa det medan
+  man sidar öppnar ett gap mellan pollens slut och nästa sida. Pollen växer
+  därför fortfarande en rad per ny pinnad; en backend-begränsning av pinnade,
+  med ärlig räkning, är nästa steg om pin-listan når 26+.
+- **Testet som saknades.** En panel-session går huvudvy → visa fler → cron →
+  visa fler → tillbaka → fram igen genom panelens riktiga klick, med riktiga
+  hooks som överlever renderingarna. Den fallerar på 0.9.8: gamla revisionen
+  frågar om cron-sidan vid offset 100 (cron-raderna 50–99 når aldrig), cron-vyns
+  `remaining` räknar med huvudlistans total (37 i stället för 25) och en
+  överlappande sida försvinner ur kvarvarande-räkningen.
+
 ## 0.9.8 - 2026-12-15
 
 - **Pollsvaret är 3,1× mindre, och panelen frågar om ett fönster.** 503 rader var

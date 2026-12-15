@@ -252,9 +252,25 @@ const sdk = synthetic(
 
       // Cron-frågan får sitt eget svar, så testet kan bevisa att raderna slås
       // ihop — och att de inte dyker upp när vyn inte ber om cron.
-      const payload = options.queryKey.includes('cron') ? cronRows : rows
       // Kör queryFn så testet ser vilken backend-väg panelen faktiskt hämtar.
       Promise.resolve(options.queryFn()).catch(() => {})
+
+      // Panel-sessionen för sidläget skriptar pollens svar också, så varje vy
+      // kan börja med sin egen, kända lista.
+      if (sessionBackend) {
+        if (options.queryKey.includes('cron')) {
+          return {
+            data: options.enabled ? sessionBackend.cronPoll : EMPTY_CRON,
+            error: null,
+            isFetching: false,
+            isLoading: false
+          }
+        }
+
+        return { data: sessionBackend.mainPoll, error: null, isFetching: false, isLoading: false }
+      }
+
+      const payload = options.queryKey.includes('cron') ? cronRows : rows
 
       return { data: payload, error: null, isFetching: false, isLoading: false }
     })
@@ -267,12 +283,7 @@ const react = synthetic('react', ['useCallback', 'useEffect', 'useMemo', 'useRef
   module.setExport('useEffect', () => {})
   module.setExport('useMemo', fn => fn())
   module.setExport('useRef', value => ({ current: value }))
-  // React tillåter lat initial: `useState(fn)` kör fn. Stubben gör samma sak,
-  // annars blir panelens fokus-läsning en funktion i stället för ett id.
-  module.setExport('useState', initial => [
-    typeof initial === 'function' ? initial() : initial,
-    () => {}
-  ])
+  module.setExport('useState', useStateStub)
 })
 
 const runtime = synthetic('jsx-runtime', ['jsx', 'jsxs'], module => {
@@ -319,9 +330,21 @@ plugin.register({
   rest(path) {
     calls.push({ kind: 'rest', path })
 
-    return Promise.resolve(path.includes('sources=cron') ? cronRows : rows)
+    // Provet för sidläget skriptar sitt eget backend-svar, så en sidhämtning har
+    // något att komma hem med; panel-sessionen nedan äger anropen.
+    const scripted = sessionBackend?.(path)
+
+    return Promise.resolve(scripted || (path.includes('sources=cron') ? cronRows : rows))
   }
 })
+
+// Panel-sessionens tillstånd. `sessionState === null` är standardläget: färsk
+// state per render — vilket alla tidigare prov bygger på. Deklareras tidigt, så
+// stubbarna kan läsa dem redan vid den första renderingen.
+let sessionBackend = null
+let sessionState = null
+let sessionCursor = 0
+let sessionDirty = false
 
 // Uppstartsheal: en ny version schemalägger tre försök på olika tider, så ett
 // tidigt reveal mot ett ännu tomt träd inte kan lämna fliken borta hela
@@ -381,6 +404,25 @@ assert.equal(bundles.sv.platform.tool, 'Verktyg')
 
 // Rendera hela trädet: Pane returnerar element för SessionRow, och noteringen
 // skapas inuti den komponenten.
+//
+// I panel-sessionen har varje komponent sin egen chain: funktionskomponenten
+// är slotten identiteten, så Pane's hooks och ett syskons (eller dotters)
+// hooks aldrig delar position. Det är precis Reacts per-komponent-index.
+let sessionChain = []
+
+function runComponent(node, run) {
+  if (!sessionState) return run(node.type({ ...node.props }))
+
+  sessionChain.push(node.type)
+
+  try {
+    sessionCursor = 0
+    return run(node.type({ ...node.props }))
+  } finally {
+    sessionChain.pop()
+  }
+}
+
 function renderText(node, out = []) {
   if (node === null || node === undefined || node === false || node === true) return out
   if (typeof node === 'string' || typeof node === 'number') {
@@ -394,7 +436,7 @@ function renderText(node, out = []) {
     return out
   }
   if (typeof node === 'object' && node.type) {
-    if (typeof node.type === 'function') return renderText(node.type({ ...node.props }), out)
+    if (typeof node.type === 'function') return runComponent(node, element => renderText(element, out))
 
     return renderText(node.props?.children, out)
   }
@@ -412,7 +454,7 @@ function collect(node, predicate, out = []) {
   }
   if (typeof node === 'object' && node.type) {
     if (predicate(node)) out.push(node)
-    if (typeof node.type === 'function') collect(node.type({ ...node.props }), predicate, out)
+    if (typeof node.type === 'function') return runComponent(node, element => collect(element, predicate, out))
     else collect(node.props?.children, predicate, out)
   }
 
@@ -1270,4 +1312,408 @@ assert.equal(Object.keys(decodeRow('inte en rad', { i: 0 })).length, 0, 'en tras
 const { pageQuery } = pluginModule.namespace.__test
 assert.equal(pageQuery(50, false), 'limit=500&offset=50&rows=50&fresh=1')
 assert.equal(pageQuery(100, true), 'limit=200&offset=100&rows=50&sources=cron&fresh=1')
+assert.equal(pageQuery(100, true, 40), 'limit=200&offset=100&rows=40&sources=cron&fresh=1', 'sidans fönster är en parameter')
 assert.ok(pageQuery(450, false).includes('rows=50'), 'sidan växer aldrig över pollens tak')
+
+
+// ── Sidläget: en vy per fack och en ärlig räkning ──────────────────────────
+//
+// Kort t_09cb4baa (review t_1fc0d68a krav 3): extraPages och nextOffset delades
+// mellan huvudlistan och cron-listan. Efter en huvud-sida (offset 100) började
+// första cron-sidan på 100, så cron-raderna 50–99 hämtades aldrig; cron-sidor
+// låg kvar i den sammanslagna listan när vyn byttes tillbaka; och `remaining`
+// räknade rå sidlängd, så dubbletter förde knappen fel.
+//
+// Provet går en hel session genom panelens riktiga klick — Visa fler, visa cron,
+// tillbaka — och kräver därför att hooks överlever mellan renderingar. Standard-
+// stubben ger färsk state per render (vilket alla andra prov bygger på och
+// samtidigt döljer just den här buggen), så sessionen slår på en riktig store.
+
+const EMPTY_CRON = { pinned: [], recents: [], total: 0, errors: [], count: 0 }
+
+/** En rad som pollen redan får: samma form, annat id och annan ålder. */
+function sessionRow(id, secondsAgo) {
+  return {
+    id,
+    _lineage_root_id: null,
+    title: id,
+    preview: null,
+    profile: 'lumi',
+    source: 'desktop',
+    handoff_platform: null,
+    pinned: false,
+    unread: false,
+    last_active: Date.now() / 1000 - secondsAgo,
+    is_active: false
+  }
+}
+
+/** Runge av id:n i rubrik ordning: `n` rader från `start`, äldst sist. */
+function run(start, count) {
+  return Array.from({ length: count }, (_, at) => sessionRow(`r-${start + at}`, 3_600 + at))
+}
+
+function sessionPayload({ pinned = [], recents = [], recentsTotal = recents.length, total }) {
+  return {
+    pinned,
+    recents,
+    total: total === undefined ? pinned.length + recents.length : total,
+    recents_total: recentsTotal,
+    errors: [],
+    count: pinned.length + recents.length
+  }
+}
+
+/** En rad som huvudlistan och cron-listan delar form, inte innehåll. */
+const PINNED = [sessionRow('pinned-1', 120)]
+
+// Panelens backend, skriptat: pollens svar är fast, sidorna kommer i tur och
+// ordning oavsett vilka offset panelen ber om. Det är medvetet: den skriptade
+// listan skiftar — en session får aktivitet och sidorna överlappar — och det är
+// just den dubbletten som `remaining` ska tåla. Kortet ska klara skiftet, inte
+// förutsätta att offsets råkar stämma.
+const LIST_TOTAL = 137
+const CRON_TOTAL = 75
+
+/** Riktiga hooks: en slotten per komponents chain och hook-position, och en
+ *  sätter som triggar omritning. */
+function useStateStub(initial) {
+  if (!sessionState) return [typeof initial === 'function' ? initial() : initial, () => {}]
+
+  const slot = `${sessionChain.map(fn => fn.name).join('>')}:${sessionCursor++}`
+
+  if (!sessionState.has(slot)) {
+    // React tillåter lat initial: `useState(fn)` kör fn. Stubben gör samma sak,
+    // annars blir panelens fokus-läsning en funktion i stället för ett id.
+    sessionState.set(slot, typeof initial === 'function' ? initial() : initial)
+  }
+
+  return [
+    sessionState.get(slot),
+    value => {
+      const current = sessionState.get(slot)
+      // React tillåter lat initial: `useState(fn)` kör fn. Stubben gör samma sak,
+      // annars blir panelens fokus-läsning en funktion i stället för ett id.
+      sessionState.set(slot, typeof value === 'function' ? value(current) : value)
+      sessionDirty = true
+    }
+  ]
+}
+
+/** Byter till skriptat svar och binder om panelens ctx till det.
+ *
+ * Plugin-omladdningstestet längre upp registrerade panelen med en ctx som bara
+ * svarar `rows` oavsett fråga. Pane'n läser `_ctx` vid varje anrop, så sessionen
+ * registrerar honom igen — panelen får då skriptade sidor att jobba mot.
+ */
+function installBackend({ mainPages = [], cronPages = [] }) {
+  const queues = {
+    main: [...mainPages],
+    cron: [...cronPages]
+  }
+
+  sessionBackend = {
+    main: path => {
+      const queue = queues.main
+
+      return /[?&]offset=\d+/.test(path)
+        ? queue.length ? queue.shift() : sessionPayload({ recents: [], recentsTotal: 0 })
+        : sessionPayload({ pinned: PINNED, recents: run(0, 50), recentsTotal: LIST_TOTAL, total: LIST_TOTAL })
+    },
+    cron: path => {
+      const queue = queues.cron
+
+      return /[?&]offset=\d+/.test(path)
+        ? queue.length ? queue.shift() : sessionPayload({ recents: [], recentsTotal: 0 })
+        : sessionPayload({ recents: run(2000, 50), recentsTotal: CRON_TOTAL, total: CRON_TOTAL })
+    },
+    // Pollens svar, så useQuery-stubben kan svara dem som en riktig backend.
+    mainPoll: sessionPayload({ pinned: PINNED, recents: run(0, 50), recentsTotal: LIST_TOTAL, total: LIST_TOTAL }),
+    cronPoll: sessionPayload({ recents: run(2000, 50), recentsTotal: CRON_TOTAL, total: CRON_TOTAL })
+  }
+
+  sessionBackend = Object.assign(path => sessionBackend[path.includes('sources=cron') ? 'cron' : 'main'](path), sessionBackend)
+
+  plugin.register({
+    i18n: { register: () => () => {}, t: translate },
+    onDispose() {},
+    register: () => () => {},
+    registerMany() {},
+    rest(path) {
+      calls.push({ kind: 'rest', path })
+      const scripted = sessionBackend?.(path)
+
+      return Promise.resolve(scripted || (path.includes('sources=cron') ? cronRows : rows))
+    }
+  })
+}
+
+function beginSession() {
+  assert.equal(sessionState, null, 'nästlade panel-sessioner är inte stödda')
+
+  sessionState = new Map()
+  calls.length = 0
+  store.delete(VIEW_KEY)
+}
+
+function endSession() {
+  sessionBackend = null
+  sessionState = null
+  sessionDirty = false
+  store.delete(VIEW_KEY)
+}
+
+/** Ritar panelen och kör sätter som triggats under ritningen, tills det är lugnt. */
+function renderSession() {
+  assert.ok(sessionState, 'renderSession kräver att sessionen är påslagen')
+
+  let guard = 0
+  let tree = null
+
+  while (guard++ < 30) {
+    sessionDirty = false
+    sessionCursor = 0
+    tree = pane.render()
+    // Elementträdet kör inte Pane förrän någon går det: renderText kör
+    // funktionskomponenterna (samma sak som alla tidigare prov gör), och först
+    // då ritar pane'n och ställer sina frågor.
+    renderText(tree)
+
+    if (!sessionDirty) break
+  }
+
+  assert.ok(!sessionDirty, 'renderingen konvergerar')
+  return tree
+}
+
+/** Sidhämtningen landar i panelens state via mikrotasks; en macrotask tömmer alla. */
+const drainPage = () => new Promise(resolve => setTimeout(resolve, 0))
+
+function showMoreButton(node) {
+  return collect(
+    node,
+    item =>
+      typeof item.props?.onClick === 'function' &&
+      /finns ännu inte i listan|are not in the list yet/.test(String(item.props?.title || ''))
+  )[0]
+}
+
+/** `remaining` står i knappens tooltip: "N äldre session(er) finns ännu inte...". */
+function remainingOf(node) {
+  const button = showMoreButton(node)
+
+  if (!button) return null
+
+  const hit = /^(\d+) (äldre|older)/.exec(String(button.props.title))
+
+  return hit ? Number(hit[1]) : null
+}
+
+function idSet(node) {
+  return new Set(rowOrder(node))
+}
+
+function pageCalls(source) {
+  return calls.filter(call => call.kind === 'rest' && call.path.includes(`offset=`) && call.path.includes(source))
+}
+
+const testables = pluginModule.namespace.__test
+for (const name of ['pageRows', 'pagingView', 'pagingNext', 'pagingAdd', 'pagingPayloads', 'pagingRemaining']) {
+  assert.equal(typeof testables[name], 'function', `${name} finns i panelens testyta`)
+}
+
+// Fönstret växer inte med pin-listan: pinnade rader kapas inte av `rows`, så
+// varje pinnad rad utöver budgeten tas från recents i stället — totalen (och
+// därmed svarets storlek) står stilla. Golvet skyddar mot ett tomt svar.
+assert.equal(testables.pageRows(12), 50, 'inom budget: pollen och sidorna är orörda')
+assert.equal(testables.pageRows(13), 49, 'en pinnad utöver budgeten tar en recent')
+assert.equal(testables.pageRows(70), 10, 'golvet: extrem pin-lista ger fler klick, aldrig mindre')
+assert.equal(testables.pageRows(undefined), 50, 'okänt antal pinnade är inget undantag')
+assert.equal(viewLimitCheck(testables), true, 'vyerna har egna limit-fönster')
+
+// Dubbletter får inte räknas: en sida vars fem sista rader redan laddats är
+// fem nya, inte tio.
+const overlap = sessionPayload({ recents: [...run(50, 5), ...run(55, 7)], recentsTotal: 17 })
+assert.equal(
+  testables.pagingRemaining(overlap, [sessionPayload({ recents: run(0, 12) })]),
+  0,
+  'överlappande sidor räknas en gång'
+)
+assert.equal(testables.pagingRemaining(sessionPayload({ recents: [] }), []), 0)
+assert.equal(testables.pagingRemaining(null, []), 0)
+
+// En sida hamnar i den vys fack som bad om den, och nästa offset är den som
+// faktiskt användes — inte en siffra någon annan vy lämnade kvar.
+const unitMainPaging = testables.pagingAdd({}, false, { recents: [] }, 100)
+assert.deepEqual(Object.keys(unitMainPaging), ['main'], 'huvudsidan skapar bara huvudvyns fack')
+assert.equal(testables.pagingNext(unitMainPaging, false, 50), 100)
+assert.equal(testables.pagingNext(unitMainPaging, true, 50), 50, 'cron-vyn börjar där cron-vyns poll slutade')
+assert.equal(testables.pagingAdd(unitMainPaging, true, { recents: [] }, 100).main.nextOffset, 100,
+  'cron-sidan rör inte huvudvyns offset')
+
+function viewLimitCheck(testables) {
+  // vyernas limit skiljer sig: cron-fönstret är 200, huvudlistans 500.
+  return testables.pageQuery(150, true, 50).startsWith('limit=200') &&
+    testables.pageQuery(450, false, 50).startsWith('limit=500')
+}
+
+
+// ── Session 1: huvudvy → cron → huvudvy → cron ─────────────────────────────
+//
+// Dagens fel gick bara att nå med state som överlever ett klick: pollfönstret
+// gav huvudlistan offset 100, och cron-listan började då på 100 och missade
+// raderna 50–99. Provet spelar hela vägen och ser på panelens egna frågor.
+
+installBackend({
+  mainPages: [sessionPayload({ pinned: PINNED, recents: run(50, 50), recentsTotal: LIST_TOTAL })],
+  cronPages: [sessionPayload({ recents: run(2050, 25), recentsTotal: CRON_TOTAL })]
+})
+beginSession()
+
+const mainTree = renderSession()
+assert.ok(mainTree, 'huvudvyn ritar')
+assert.ok(
+  calls.some(call => call.kind === 'rest' && call.path.includes('limit=500&rows=50') && !call.path.includes('offset=')),
+  'pollen frågar om huvudlistan utan offset'
+)
+assert.ok(!calls.some(call => call.kind === 'rest' && call.path.includes('sources=cron')), 'cron vilar när vyn är av')
+assert.equal(remainingOf(mainTree), 87, 'kvarvarande är vyens total minus det som laddats: 137 − 50')
+assert.equal(idSet(mainTree).has('r-49'), true)
+
+// Visa fler: offset flyttas, fönstret gör det inte.
+const mainMore = showMoreButton(renderSession())
+assert.ok(mainMore, 'knappen finns medan rader finns kvar')
+calls.length = 0
+mainMore.props.onClick()
+await drainPage()
+await drainPage()
+
+const afterMainPage = renderSession()
+assert.equal(pageCalls('&').length, 1, 'ett sidanrop')
+assert.ok(
+  pageCalls('limit=500').some(call => call.path.includes('offset=50') && call.path.includes('rows=50')),
+  'sidan frågar om offset 50 med pollens fönster'
+)
+assert.equal(remainingOf(afterMainPage), 37, '137 − 100 unika')
+assert.ok(idSet(afterMainPage).has('r-99'), 'sidans rader syns efter klicket')
+
+// Vybyte: cron får ett eget fack, en egen startpunkt och egna sidor.
+const cronBox = boxByLabel(renderSession(), 'Visa cron-körningar')
+assert.ok(cronBox, 'cron-krysset finns i huvudvyn')
+cronBox.props.onCheckedChange(true)
+const cronViewTree = renderSession()
+
+assert.ok(
+  calls.some(call => call.kind === 'rest' && call.path.includes('limit=200&rows=50&sources=cron') &&
+    !call.path.includes('offset=')),
+  'cron-pollen frågar om sitt eget fönster utan offset — inte vidare på huvudvyns offset'
+)
+assert.equal(remainingOf(cronViewTree), 25, '75 − 50 i cron-vyn')
+assert.ok(idSet(cronViewTree).has('r-49'), 'huvudlistans rader följer med i cron-vyn')
+
+// Själva läckan: första cron-sidan ska börja på 50, inte där huvudvyn slutade.
+calls.length = 0
+const cronMore = showMoreButton(cronViewTree)
+assert.ok(cronMore, 'cron-vyn har sin egen Visa fler')
+cronMore.props.onClick()
+await drainPage()
+await drainPage()
+
+const afterCronPage = renderSession()
+assert.equal(pageCalls('sources=cron').length, 1, 'ett cron-sidanrop')
+assert.ok(
+  pageCalls('sources=cron').some(call => call.path.includes('offset=50')),
+  'första cron-sidan börjar på offset 50 — dagens kod frågade om 100 och missade cron-raderna 50–99'
+)
+assert.equal(remainingOf(afterCronPage), null, 'cron-listan klar: kvarvarande är 0, knappen tystnar')
+assert.ok(idSet(afterCronPage).has('r-2074'), 'cron-sidans sista rad syns')
+
+// Tillbaka: cron-sidorna läcker inte in i huvudvyn.
+const backBox = boxByLabel(renderSession(), 'Visa cron-körningar')
+assert.ok(backBox, 'cron-krysset finns kvar i cron-vyn')
+backBox.props.onCheckedChange(false)
+const backToMain = renderSession()
+
+const backIds = idSet(backToMain)
+assert.ok(!backIds.has('r-2000'), 'inga cron-rader i huvudvyn')
+assert.ok(!backIds.has('r-2074'), 'inte en cron-sida heller')
+assert.ok(backIds.has('r-99'), 'huvudlistans sidor ligger kvar där de hör hemma')
+assert.equal(remainingOf(backToMain), 37, 'huvudvyns räkning är orörd av cron-gången')
+
+// Och fram igen: cron-vyn har kvar sina sidor och skriver inte om huvudvyns.
+calls.length = 0
+boxByLabel(renderSession(), 'Visa cron-körningar').props.onCheckedChange(true)
+const cronAgain = renderSession()
+
+assert.equal(pageCalls('sources=cron').length, 0, 'cron-vyn hämtar inte sina sidor på nytt')
+assert.ok(idSet(cronAgain).has('r-2074'), 'cron-listan är komplett när man kommer tillbaka')
+assert.equal(remainingOf(cronAgain), null, 'ingen knäpp när allt är laddat')
+
+endSession()
+
+
+// ── Session 2: dubbletter räknas inte ──────────────────────────────────────
+//
+// 9-sidiga gånger gav dubbletter, och rå sidlängd fådde knappen att stanna med
+// en ofullständig lista som såg fullständig ut. Här överlappar sidan 2 med fem
+// rader, och knappen ska tala om de sju som *verkligen* saknas — inte noll.
+
+installBackend({
+  mainPages: [
+    sessionPayload({ recents: run(50, 50), recentsTotal: LIST_TOTAL }),
+    sessionPayload({ recents: [...run(95, 5), ...run(100, 30)], recentsTotal: LIST_TOTAL }),
+    sessionPayload({ recents: run(130, 7), recentsTotal: LIST_TOTAL })
+  ]
+})
+beginSession()
+
+renderSession()
+const dupMain = showMoreButton(renderSession())
+assert.ok(dupMain, 'knappen finns')
+
+dupMain.props.onClick()
+await drainPage()
+await drainPage()
+renderSession()
+
+calls.length = 0
+const dupFirst = showMoreButton(renderSession())
+assert.ok(dupFirst, 'knappen finns efter första sidan')
+dupFirst.props.onClick()
+await drainPage()
+await drainPage()
+
+// Sidan 2 fick offset 100: 100 unika rader före sidan 1 var klar (50 i pollens
+// fack, 50 på sidan 1).
+assert.ok(
+  pageCalls('limit=500').some(call => call.path.includes('offset=100')),
+  'andra sidan frågar om offset 100'
+)
+
+// Sidan 2 kom hem med 35 rader varav 5 redan fanns: 130 unika, 7 kvar.
+const dupAfterSecond = renderSession()
+assert.equal(remainingOf(dupAfterSecond), 7,
+  'kvarvarande räknar unika id:n: 137 − (50 + 50 − 5 dubbletter + 30 nya) = 7')
+assert.ok(idSet(dupAfterSecond).has('r-129'), 'sidans nya rader syns')
+
+const dupThird = showMoreButton(dupAfterSecond)
+assert.ok(dupThird, 'knappen står kvar med sanningen om vad som saknas')
+calls.length = 0
+dupThird.props.onClick()
+await drainPage()
+await drainPage()
+
+const dupDone = renderSession()
+assert.ok(
+  pageCalls('limit=500').some(call => call.path.includes('offset=150')),
+  'sista gången frågar om offset 150'
+)
+assert.equal(remainingOf(dupDone), null, 'listan är verkligen klar, inte bara tyst')
+assert.ok(idSet(dupDone).has('r-136'), 'sista raden syns')
+assert.equal(
+  rowOrder(dupDone).length,
+  new Set(rowOrder(dupDone)).size,
+  'ingen rad renderas två gånger, trots överlappande sidor'
+)
+
+endSession()

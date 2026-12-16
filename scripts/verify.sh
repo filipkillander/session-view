@@ -25,9 +25,9 @@ manifest = json.loads((root / "dashboard" / "manifest.json").read_text())
 yaml_text = (root / "plugin.yaml").read_text()
 
 assert manifest["version"] == version, "manifest.json version != VERSION"
-assert manifest["name"] == "all-sessions", "manifest.json name"
+assert manifest["name"] == "session-view", "manifest.json name"
 assert f"version: {version}" in yaml_text, "plugin.yaml version != VERSION"
-assert "name: all-sessions" in yaml_text, "plugin.yaml name"
+assert "name: session-view" in yaml_text, "plugin.yaml name"
 
 # Desktop-halvan har en egen VERSION-konstant för engångshealen; glider den
 # isär visas fliken en gång för mycket eller aldrig efter en uppdatering.
@@ -35,4 +35,4 @@ desktop_js = (root / "desktop" / "plugin.js").read_text()
 assert f"const VERSION = '{version}'" in desktop_js, "desktop/plugin.js VERSION != VERSION"
 PY
 
-echo "HDA plugin verification passed: all-sessions"
+echo "HDA plugin verification passed: session-view"

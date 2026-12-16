@@ -1,11 +1,11 @@
 manifest_version: 1
-name: all-sessions
+name: session-view
 label: SessionView
-version: 0.9.9
+version: 1.0.0
 description: Flat session list in the Hermes Desktop sidebar across every gateway profile, agent and platform — needs-you first, then pinned, then last activity.
 author: Filip Killander
 license: MIT
-homepage: https://github.com/filipkillander/all-sessions
+homepage: https://github.com/filipkillander/session-view
 requires_hermes: ">=1.0.3"
 tags:
   - desktop

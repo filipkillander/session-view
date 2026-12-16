@@ -68,7 +68,7 @@ The cron checkbox turns on a separate, smaller fetch (200 rows, `sources=cron`)
 that is merged into the list and sorted by last activity; then **Cron** also
 becomes a platform in the filter.
 
-The view is stored per machine (`hermes.desktop.all-sessions.view.v1` in
+The view is stored per machine (`hermes.desktop.session-view.view.v1` in
 localStorage). An active filter shows as a chip in the pane header, the counter
 reads `shown/total`, and clicking the chip clears it. The filter works on the
 rows already fetched; it does not change the backend, the fetch window or the
@@ -195,16 +195,16 @@ and that archive/move go through the right RPC. No network or runtime calls.
 ## Install
 
 ```bash
-hermes plugins install filipkillander/all-sessions --ref <40-char sha> --enable
+hermes plugins install filipkillander/session-view --ref <40-char sha> --enable
 ```
 
 That is the whole install. This repository is a unified package: Hermes installs
 `plugin.yaml`, the agent half and the routes, and publishes `desktop/` into the
-app-level `desktop-plugins/all-sessions/` on the same host, which is where
+app-level `desktop-plugins/session-view/` on the same host, which is where
 Desktop loads the pane from. Reload Desktop with ⌘R and the pane is there.
 
 If Desktop runs on a different machine than the gateway, run the same command on
-the gateway and copy the published `desktop-plugins/all-sessions/` folder to the
+the gateway and copy the published `desktop-plugins/session-view/` folder to the
 client's own `~/.hermes/desktop-plugins/` — or use the guarded installer below,
 which does that copy from a checkout. Do not copy the backend by hand or edit
 profile configuration.

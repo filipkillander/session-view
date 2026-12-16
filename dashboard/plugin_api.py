@@ -28,7 +28,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 router = APIRouter()
 
-PLUGIN_ID = "all-sessions"
+PLUGIN_ID = "session-view"
 
 # The dashboard loads this file as a standalone module (not a package), so a
 # sibling module is loaded by path. One name per module keeps a reload from

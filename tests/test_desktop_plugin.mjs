@@ -303,7 +303,7 @@ await pluginModule.link(specifier => {
 await pluginModule.evaluate()
 
 const plugin = pluginModule.namespace.default
-assert.equal(plugin.id, 'all-sessions')
+assert.equal(plugin.id, 'session-view')
 assert.equal(plugin.name, 'SessionView')
 assert.equal(plugin.defaultEnabled, true)
 
@@ -354,7 +354,7 @@ assert.deepEqual(timers.map(timer => timer.delay), [400, 1500, 4000], 'tre revea
 for (const timer of timers) timer.fn()
 
 assert.equal(
-  calls.filter(call => call.kind === 'reveal-pane' && call.id === 'all-sessions:list').length,
+  calls.filter(call => call.kind === 'reveal-pane' && call.id === 'session-view:list').length,
   3,
   'varje försök visar panelen'
 )
@@ -605,7 +605,7 @@ assert.equal(calls.find(call => call.kind === 'open')?.options.intent, 'in-place
 // ── Vy: filter och sortering ────────────────────────────────────────────────
 // Samma meny ligger på panelhuvudet och på båda sektionsrubrikerna. Vyn sparas
 // per maskin, så testet skriver och läser samma lagringsnyckel som panelen.
-const VIEW_KEY = 'hermes.desktop.all-sessions.view.v1'
+const VIEW_KEY = 'hermes.desktop.session-view.view.v1'
 const VIEW_DEFAULT_JSON = { cron: false, onlyToday: false, onlyUnread: false, sort: 'recent', sources: null }
 
 function rowOrder(node) {
@@ -896,7 +896,7 @@ assert.equal(typeof keybind.data.run, 'function')
 calls.length = 0
 keybind.data.run()
 assert.ok(
-  calls.some(call => call.kind === 'reveal-pane' && call.id === 'all-sessions:list'),
+  calls.some(call => call.kind === 'reveal-pane' && call.id === 'session-view:list'),
   'tangentbordet visar panelen via scoped pane-id'
 )
 
@@ -908,7 +908,7 @@ assert.ok(palette.data.keywords.includes('sessioner'))
 calls.length = 0
 palette.data.run()
 assert.ok(
-  calls.some(call => call.kind === 'reveal-pane' && call.id === 'all-sessions:list'),
+  calls.some(call => call.kind === 'reveal-pane' && call.id === 'session-view:list'),
   'kommandopaletten visar samma panel'
 )
 

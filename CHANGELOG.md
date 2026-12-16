@@ -2,6 +2,16 @@
 
 All notable changes follow Semantic Versioning.
 
+## 1.0.0 - 2026-12-16
+
+- **Produktnamnet är nu SessionView överallt**: paketet heter `session-view`
+  (tidigare `all-sessions`), desktop-halvan, backend-rutten och panelen visar
+  SessionView. Inga gamla namn kvar i UI, manifest eller dokumentation.
+- **Omslagsbilden följer med paketet** (`assets/cover.png`) och visas i
+  README och katalogposten.
+- Innehållet är 0.9.9 oförändrat: sidläget per vy, ärlig kvarvarande-räkning
+  och det kompakta pollsvar som ryms i plugin-hostens pipe.
+
 ## 0.9.9 - 2026-12-15
 
 - **Sidläget är nyckat per vy.** `extraPages` och `nextOffset` delades mellan
@@ -63,10 +73,10 @@ All notable changes follow Semantic Versioning.
 - **Sektionerna går att fälla ihop.** Vänsterklick på `Needs you`, `Pinned`
   eller `Recent` fäller sektionen; chevronen visar läget och antalet står kvar.
   Högerklick öppnar fortfarande vyns meny. Fällningen sparas per maskin
-  (`hermes.desktop.all-sessions.collapsed.v1`), som filtren — det är en
+  (`hermes.desktop.session-view.collapsed.v1`), som filtren — det är en
   layoutvana, inte data.
 - **Ett namn i Inställningar.** Desktop-halvan hette `SessionView` medan paketet
-  heter `all-sessions`, och eftersom raderna paras ihop på namn såg det ut som
+  heter `session-view`, och eftersom raderna paras ihop på namn såg det ut som
   två plugins. Halvan heter nu samma sak som paketet; flikens text kommer
   fortfarande från i18n och är oförändrad.
 
@@ -109,11 +119,11 @@ All notable changes follow Semantic Versioning.
   (1200×600) ligger i repot.
 - **Enhetlig paketlayout: Desktop-halvan flyttad till `desktop/plugin.js`.**
   Hermes publicerar `desktop/` i paketet till `<root>/desktop-plugins/<namn>/`
-  vid installation; med den gamla sökvägen (`desktop-plugins/all-sessions/`)
+  vid installation; med den gamla sökvägen (`desktop-plugins/session-view/`)
   hade en kataloginstallation gett backend men ingen synlig panel. Installern,
   verifieraren och testerna pekar på den nya sökvägen.
 - `docs/catalog-entry.yaml` är katalogposten som ska skickas som PR till
-  `NousResearch/hermes-agent` → `plugin-catalog/all-sessions.yaml`.
+  `NousResearch/hermes-agent` → `plugin-catalog/session-view.yaml`.
 
 ## 0.9.3 - 2026-12-14
 

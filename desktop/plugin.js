@@ -56,10 +56,10 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
-const ID = 'all-sessions'
+const ID = 'session-view'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '0.9.9'
+const VERSION = '1.0.0'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -323,7 +323,7 @@ const EMPTY_LIVE = new Map()
  * Listans vy-inställningar (filter + sortering) sparas per maskin, precis som
  * panelens synlighet. De hör till användarens arbetssätt, inte till sessionen.
  */
-const VIEW_KEY = 'hermes.desktop.all-sessions.view.v1'
+const VIEW_KEY = 'hermes.desktop.session-view.view.v1'
 
 /**
  * `sources: null` betyder "alla plattformar". En lista är en allow-list av
@@ -916,7 +916,7 @@ function writeView(view) {
  * pinnade sessioner, och då vill man kunna komma åt `Recent` utan att scrolla.
  * Tillståndet sparas per maskin, som vyn: det är en layoutvana, inte data.
  */
-const COLLAPSED_KEY = 'hermes.desktop.all-sessions.collapsed.v1'
+const COLLAPSED_KEY = 'hermes.desktop.session-view.collapsed.v1'
 
 function readCollapsed() {
   try {
@@ -2751,7 +2751,7 @@ function togglePane() {
  * kan därför inte lämna fliken borta efter en uppdatering, samtidigt som en
  * döljning användaren gör efteråt respekteras tills nästa version.
  */
-const REVEAL_ONCE_KEY = 'hermes.desktop.all-sessions.revealOnce.v2'
+const REVEAL_ONCE_KEY = 'hermes.desktop.session-view.revealOnce.v2'
 
 /** Försök på olika tider i stället för ett enda: vid uppstart registreras
  *  panelen innan layouten hunnit adoptera den, så ett tidigt `revealPane` kan
@@ -2776,7 +2776,7 @@ function revealOnceForVersion() {
 }
 
 export default {
-  id: 'all-sessions',
+  id: 'session-view',
   // Visningsnamnet i Inställningar. Raderna paras ihop med paketet via
   // markören `.hermes-package.json` som Hermes skriver när den publicerar
   // `desktop/` — inte via namnet. Heter halvan samma sak som paketet tappar
@@ -2793,7 +2793,7 @@ export default {
 
 
     const label = () => (_ctx?.i18n?.t ? _ctx.i18n.t('tab') : 'All')
-    const longTitle = () => (_ctx?.i18n?.t ? _ctx.i18n.t('title') : 'All sessions')
+    const longTitle = () => (_ctx?.i18n?.t ? _ctx.i18n.t('title') : 'SessionView')
 
     ctx.register({
       id: 'list',

@@ -102,7 +102,7 @@ desktop_root="${HERMES_DESKTOP_PLUGINS_ROOT:-${HERMES_HOME:-$HOME/.hermes}/deskt
 # plugin-paketet, så `hermes plugins install` publicerar den till
 # desktop-plugins/<name>/ på varje host. Samma fil som katalogen ser.
 source_file="$repo_root/desktop/plugin.js"
-target_dir="$desktop_root/all-sessions"
+target_dir="$desktop_root/session-view"
 target_file="$target_dir/plugin.js"
 mkdir -p "$target_dir"
 
@@ -117,4 +117,4 @@ mv "$temp_file" "$target_file"
 
 cmp -s "$source_file" "$target_file" || { echo "refusing: installed file hash mismatch" >&2; exit 1; }
 sha256="$(shasum -a 256 "$target_file" | awk '{print $1}')"
-echo "installed all-sessions Desktop plugin: host=$expect_host user=$expect_user profile=${profile:-client} revision=$expect_revision sha256=$sha256"
+echo "installed session-view Desktop plugin: host=$expect_host user=$expect_user profile=${profile:-client} revision=$expect_revision sha256=$sha256"

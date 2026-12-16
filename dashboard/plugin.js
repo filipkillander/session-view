@@ -5,10 +5,10 @@
     // Rutten mounts via manifestet även om bryggan saknas i det här fönstret.
     // Att kasta här skulle fälla hela pluginets laddning för en yta som ändå
     // inte renderar något.
-    console.warn('all-sessions: dashboard plugin registry unavailable; backend route only')
+    console.warn('session-view: dashboard plugin registry unavailable; backend route only')
     return
   }
-  registry.register('all-sessions', function BackendOnly() {
+  registry.register('session-view', function BackendOnly() {
     return null
   })
 })()

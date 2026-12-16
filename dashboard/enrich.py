@@ -88,7 +88,7 @@ def discover() -> tuple[dict[str, Path], list[Path]]:
     from hermes_cli.web_routers import profiles as profiles_router
 
     db_paths: dict[str, Path] = {}
-    for name, home in profiles_router._profile_targets("all-sessions enrichment"):
+    for name, home in profiles_router._profile_targets("session-view enrichment"):
         path = profiles_router._profile_state_db(home)
         if path is not None:
             db_paths[str(name)] = Path(path)

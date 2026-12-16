@@ -93,7 +93,7 @@ class PluginApiTests(unittest.TestCase):
         namespace = load_module()
         result = namespace["health"]()
 
-        self.assertEqual(result, {"ok": True, "plugin": "all-sessions"})
+        self.assertEqual(result, {"ok": True, "plugin": "session-view"})
 
     def test_project_row_keeps_render_fields_and_drops_the_rest(self):
         namespace = load_module()

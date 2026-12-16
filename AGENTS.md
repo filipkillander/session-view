@@ -1,6 +1,6 @@
 # SessionView plugin repository
 
-This repository is the only source-editing surface for `all-sessions`. Installed
+This repository is the only source-editing surface for `session-view`. Installed
 copies under a Hermes profile are runtime outputs, never source.
 
 Before editing or installing:
@@ -25,7 +25,7 @@ Desktop-halvan laddas om av appens egen filbevakare på
 `~/.hermes/desktop-plugins/`; kommandot ⌘K → "Reload desktop plugins" tvingar
 fram samma sak.
 
-Backend-halvan monteras som `/api/plugins/all-sessions/`. Var den serveras beror
+Backend-halvan monteras som `/api/plugins/session-view/`. Var den serveras beror
 på installationen: när gateway-processen hostar Webapp-ytan tar den upp rutten
 vid sin egen plugin-omladdning, medan en separat dashboard-tjänst måste startas
 om. Bevisa alltid med rutten själv efteråt: `turn`, `subagents` och `kanban` ska

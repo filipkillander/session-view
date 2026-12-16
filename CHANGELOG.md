@@ -5,7 +5,7 @@ All notable changes follow Semantic Versioning.
 ## 1.0.0 - 2026-12-16
 
 - **Produktnamnet är nu SessionView överallt**: paketet heter `session-view`
-  (tidigare `all-sessions`), desktop-halvan, backend-rutten och panelen visar
+  (tidigare namn), desktop-halvan, backend-rutten och panelen visar
   SessionView. Inga gamla namn kvar i UI, manifest eller dokumentation.
 - **Omslagsbilden följer med paketet** (`assets/cover.png`) och visas i
   README och katalogposten.

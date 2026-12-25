@@ -97,8 +97,11 @@ many failed, then closes itself after six seconds.
 
 Two things to know:
 
-- Sessions working right now are always left out. Archiving a running session
-  hides it from under its own feet.
+- Sessions working right now are always left out, and so are sessions with a
+  live turn lease (even one that has been quiet for more than five minutes) and
+  pinned sessions. Archiving a running session hides it from under its own feet,
+  and a pinned session is the user's own choice to keep. The sweep never unpins
+  a row it archives.
 - Archiving is **not** deleting. The messages stay; the row only leaves the list
   and can be found again through the archive. Archiving goes through the app's
   own `session.archive`, one row at a time, so a series of hundreds of rows does
@@ -154,29 +157,36 @@ each target separately.
 
 The tab has no close button. If it is hidden: open the command palette (⌘K) and
 run the tab's own show/hide row (the app registers one for every `hideOnly`
-tab), or use the zone menu. If the plugin's Desktop half is disabled in
-Settings → Plugins, enable it again and run `Reload desktop plugins` in the
-palette (or ⌘R).
+tab), or use the zone menu. The tab never opens itself, not after an update
+either; only an explicit command brings it back. If the plugin's Desktop half is
+disabled in Settings → Plugins, enable it again and run `Reload desktop plugins`
+in the palette (⌘K).
 
 ## Disclosure
 
 What SessionView reads, writes and sends, in the terms a plugin reviewer asks
 for:
 
-- **Reads.** The session list through Hermes's own profile aggregation route,
-  and — per profile, read-only — the run lease in `state.db` and the kanban
-  board databases for card counts. Nothing outside the Hermes home is read.
+- **Reads.** The session list through Hermes's own profile aggregation route
+  for every profile on the gateway, showing each session's title, or its message
+  preview when it has no title, in one list. Per profile, read-only: the run
+  lease in `state.db` and the kanban board databases for card counts. Nothing
+  outside the Hermes home is read.
 - **Writes.** Only through the app's own surfaces: the pin store,
-  `session.archive` and `session.workspace.move`. No file is edited directly, no
-  database is written by the plugin.
+  `session.archive` and `session.workspace.move`, and they act on sessions in
+  any profile. Archived sessions keep their messages. The bulk archive leaves
+  pinned sessions and sessions with a live turn out, and never unpins a row it
+  archives.
+- **No self-opening UI.** The pane is opened only by ⌘⇧E, the command palette or
+  the zone menu; an update does not open it.
 - **Network.** None. No telemetry, no analytics, no third-party host, no remote
   asset. The pane talks only to the gateway it is already connected to.
 - **Credentials.** None required; no environment variables, tokens or OAuth.
 - **Compatibility risk, stated plainly.** The backend imports
-  `get_profiles_sessions` from `hermes_cli.web_routers.profiles` lazily, inside
-  the route. If a future Hermes release moves or renames that function, only
-  that route fails, with a readable 503; the pane still loads and shows the
-  error.
+  `get_profiles_sessions` from `hermes_cli.web_routers.profiles` and the kanban
+  database reader from `hermes_cli.kanban_db`, lazily, inside the route. If a
+  future Hermes release moves or renames those functions, only that data fails,
+  with a readable error; the pane still loads and shows the rest.
 
 `requires_hermes: ">=1.0.3"` — the pane uses the Desktop pane API that exposes
 `revealPane` and `paneVisibility` and honours a `dock` placement.

@@ -2,6 +2,17 @@
 
 All notable changes follow Semantic Versioning.
 
+## 1.0.2 - 2026-12-25
+
+- **Bulk archive never touches pinned or running sessions.** A pinned session
+  (the user's own choice to keep it) and a session with a live turn lease are
+  left out of every cleanup sweep, including one quiet for more than five
+  minutes; the sweep also no longer unpins the rows it archives. The count, the
+  category menu and the confirmation all use the same rule.
+- **The tab no longer opens itself after an update.** A hidden tab stays hidden
+  across updates and the pane is only opened by an explicit command (⌘⇧E, the
+  command palette or the zone menu).
+
 ## 1.0.1 - 2026-12-25
 
 - Documentation: the README has a Requirements section and

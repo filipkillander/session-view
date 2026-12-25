@@ -3,7 +3,7 @@
   "label": "SessionView",
   "description": "Flat session list for the Hermes Desktop sidebar: every gateway profile, agent and platform, needs-you first, then pinned, then last activity.",
   "icon": "Zap",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "entry": "plugin.js",
   "tab": {
     "hidden": true

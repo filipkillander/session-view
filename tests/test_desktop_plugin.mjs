@@ -346,21 +346,17 @@ let sessionState = null
 let sessionCursor = 0
 let sessionDirty = false
 
-// Uppstartsheal: en ny version schemalägger tre försök på olika tider, så ett
-// tidigt reveal mot ett ännu tomt träd inte kan lämna fliken borta hela
-// sessionen (det var precis vad ett enda försök kunde göra).
-assert.deepEqual(timers.map(timer => timer.delay), [400, 1500, 4000], 'tre reveal-försök')
-
-for (const timer of timers) timer.fn()
-
+// Ingen självöppning: panelen visas aldrig av sig själv, varken vid
+// registrering eller efter en uppdatering. En användare som dolde fliken
+// behåller den dold tills hen själv öppnar den (⌘⇧E, paletten, zonen).
+assert.equal(timers.length, 0, 'inga timers schemalagda vid registrering')
 assert.equal(
-  calls.filter(call => call.kind === 'reveal-pane' && call.id === 'session-view:list').length,
-  3,
-  'varje försök visar panelen'
+  calls.filter(call => call.kind === 'reveal-pane').length,
+  0,
+  'panelen visas inte av sig själv vid registrering'
 )
 
-// Samma version en gång till (plugin-omladdning) ska inte tvinga fram fliken:
-// en döljning användaren gjort efter uppdateringen respekteras.
+// En omladdning (samma version igen) får inte heller tvinga fram fliken.
 timers.length = 0
 plugin.register({
   i18n: { register: () => () => {}, t: translate },
@@ -373,7 +369,12 @@ plugin.register({
     return Promise.resolve(rows)
   }
 })
-assert.equal(timers.length, 0, 'versionen är redan healad')
+assert.equal(timers.length, 0, 'ingen schemalagd självöppning vid omladdning')
+assert.equal(
+  calls.filter(call => call.kind === 'reveal-pane').length,
+  0,
+  'omladdning visar inte panelen'
+)
 
 // Panel + tangentbord + kommandopalett.
 assert.equal(contributions.length, 3)
@@ -990,7 +991,9 @@ const fixture = [
   { id: 'aktiv', is_active: true, last_active: recentSec, message_count: 0, source: 'cron' },
   { id: 'tom', is_active: false, last_active: recentSec, message_count: 0, source: 'cron' },
   { id: 'prat', is_active: false, last_active: recentSec, message_count: 4, source: 'cron' },
-  { id: 'igar', is_active: false, last_active: midnightSec - 60, message_count: 3, source: 'cron' }
+  { id: 'igar', is_active: false, last_active: midnightSec - 60, message_count: 3, source: 'cron' },
+  { id: 'pinnad', is_active: false, pinned: true, last_active: recentSec, message_count: 0, source: 'cron' },
+  { id: 'tyst-tur', is_active: false, turn: 'stalled', last_active: midnightSec - 600, message_count: 0, source: 'cron' }
 ]
 assert.deepEqual(
   [...cleanupTargets(fixture, { kind: 'empty' })].map(row => row.id),
@@ -1008,6 +1011,13 @@ assert.deepEqual(
   'veckofönstret tar med gårdagen'
 )
 
+// En pinnad session och en session med en levande turn (även tyst i mer än
+// fem minuter) får aldrig ingå i ett svep: pin-storen rörs inte och en körande
+// session arkiveras inte under fötterna på sig själv.
+const excluded = [...cleanupTargets(fixture, { kind: 'cron', window: 'week' }), ...cleanupTargets(fixture, { kind: 'empty' })].map(row => row.id)
+assert.ok(!excluded.includes('pinnad'), 'en pinnad session städas aldrig i ett svep')
+assert.ok(!excluded.includes('tyst-tur'), 'en session med levande turn städas aldrig i ett svep')
+
 // Kategoriarkivering: en källfamilj i taget, eller raderna med kanban-kort.
 // `kanban` har backendens objektform — ett tal döljer att `Number({...})` är NaN.
 const categoryFixture = [
@@ -1016,7 +1026,9 @@ const categoryFixture = [
   { id: 'local1', is_active: false, kanban: { open: 0 }, message_count: 1, source: 'local' },
   { id: 'tui1', is_active: false, kanban: { open: 0, waiting: 1, running: 0 }, message_count: 1, source: 'tui' },
   { id: 'discord1', is_active: false, kanban: { open: 0 }, message_count: 9, source: 'discord' },
-  { id: 'busy', is_active: true, kanban: { open: 4 }, message_count: 2, source: 'cron' }
+  { id: 'busy', is_active: true, kanban: { open: 4 }, message_count: 2, source: 'cron' },
+  { id: 'pinnad', is_active: false, pinned: true, kanban: { open: 3 }, message_count: 2, source: 'cron' },
+  { id: 'tyst-tur', is_active: false, turn: 'stalled', kanban: { open: 1 }, message_count: 2, source: 'discord' }
 ]
 assert.deepEqual(
   [...cleanupTargets(categoryFixture, { category: 'cli', kind: 'category' })].map(row => row.id),
@@ -1043,11 +1055,10 @@ assert.deepEqual(
 assert.ok(categoryCounts.every(entry => typeof entry.label === 'string' && entry.label.length > 0), 'varje kategori har en etikett')
 assert.equal(categoryLabel('kanban', key => key), 'cleanupCategoryKanban', 'kanban har en egen etikettnyckel')
 
-// Arkiveringsserien: en rad i taget, pin släpps först, fel räknas.
+// Arkiveringsserien: en rad i taget, ingen pin-stor rörs, fel räknas.
 const order = []
 const archivedAll = await archiveMany({
   onProgress: () => {},
-  pin: row => order.push(`pin:${row.id}`),
   request: row => {
     order.push(`archive:${row.id}`)
 
@@ -1057,7 +1068,7 @@ const archivedAll = await archiveMany({
 })
 assert.deepEqual([...archivedAll.archived], ['a', 'b'], 'varje rad arkiveras')
 assert.equal(archivedAll.failed, 0, 'ingen rad misslyckades')
-assert.deepEqual(order, ['pin:a', 'archive:a', 'pin:b', 'archive:b'], 'pin släpps före arkivering')
+assert.deepEqual(order, ['archive:a', 'archive:b'], 'arkiveringen rör bara session.archive')
 
 const partial = await archiveMany({
   onProgress: () => {},

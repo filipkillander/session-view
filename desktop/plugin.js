@@ -58,8 +58,6 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'session-view'
 
-/** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '1.0.1'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'
@@ -439,7 +437,7 @@ const MESSAGES = {
     cleanupEmpty: 'Archive empty sessions',
     cleanupError: 'The cleanup stopped.',
     cleanupFailed: count => `${count} could not be archived`,
-    cleanupKeeps: 'Messages are kept; the row leaves the list.',
+    cleanupKeeps: 'Messages are kept; the row leaves the list. Pinned sessions and sessions with a live turn are never archived.',
     cleanupNone: 'Nothing to archive.',
     cleanupRunning: (done, total) => `Archiving ${done}/${total}…`,
     empty: 'No sessions yet.',
@@ -552,7 +550,7 @@ const MESSAGES = {
     cleanupEmpty: 'Arkivera tomma sessioner',
     cleanupError: 'Städningen stannade.',
     cleanupFailed: count => `${count} kunde inte arkiveras`,
-    cleanupKeeps: 'Meddelandena sparas, raden lämnar listan.',
+    cleanupKeeps: 'Meddelandena sparas, raden lämnar listan. Pinnade sessioner och sessioner med en pågående tur arkiveras aldrig.',
     cleanupNone: 'Inget att arkivera.',
     cleanupRunning: (done, total) => `Arkiverar ${done}/${total}…`,
     empty: 'Inga sessioner än.',
@@ -1034,6 +1032,22 @@ function hasKanban(row) {
 }
 
 /**
+ * Får raden städas i ett svep? Tre saker utesluter den alltid: en session som
+ * arbetar just nu (`is_active`), en session med en levande turn i
+ * `session_turn_leases` (`turn` är `working` eller `stalled` — en körande
+ * session kan vara tyst mer än fem minuter och är ändå igång), och en pinnad
+ * session, som användaren uttryckligen har valt att behålla. Svepet arkiverar
+ * aldrig eller avpinnar en pinnad rad.
+ */
+function cleanupEligible(row) {
+  if (!row || row.is_active === true) return false
+  if (row.pinned === true) return false
+  if (row.turn) return false
+
+  return true
+}
+
+/**
  * Vilka rader som får städas. En session som arbetar just nu lämnas alltid
  * utanför: att arkivera en pågående körning gömmer den under fötterna på sig
  * själv. Cron fönsterfiltreras på senaste aktivitet, tomma på meddelandecount.
@@ -1042,7 +1056,7 @@ function cleanupTargets(rows, { category, kind, window: windowId }) {
   const cutoff = cleanupCutoff(windowId)
 
   return rows.filter(row => {
-    if (row?.is_active === true) return false
+    if (!cleanupEligible(row)) return false
     if (kind === 'category') {
       // En kategori är antingen en källfamilj (cron, desktop, cli, discord,
       // photon, api, webhook …) eller de sessioner som har kanban-kort.
@@ -1071,7 +1085,7 @@ function cleanupCategories(rows, t) {
   const counts = new Map()
 
   for (const row of rows) {
-    if (row?.is_active === true) continue
+    if (!cleanupEligible(row)) continue
     const id = familyOf(row)
     counts.set(id, (counts.get(id) || 0) + 1)
     if (hasKanban(row)) counts.set('kanban', (counts.get('kanban') || 0) + 1)
@@ -1117,10 +1131,11 @@ async function collectForCleanup({ includeCron, isCancelled, minMessages, onProg
 }
 
 /**
- * Arkiverar raderna en i taget. `request` och `pin` skickas in, så panelen och
- * testet delar samma regel utan att gå via host-objektet.
+ * Arkiverar raderna en i taget. `request` skickas in, så panelen och testet
+ * delar samma regel utan att gå via host-objektet. Ingen rad i svepet är pinnad
+ * (`cleanupEligible` har redan uteslutit dem), så pin-storen rörs aldrig.
  */
-async function archiveMany({ isCancelled, onProgress, pin, request, rows }) {
+async function archiveMany({ isCancelled, onProgress, request, rows }) {
   let failed = 0
   const archived = []
 
@@ -1130,11 +1145,6 @@ async function archiveMany({ isCancelled, onProgress, pin, request, rows }) {
     const row = rows[index]
 
     try {
-      try {
-        pin?.(row)
-      } catch {
-        /* pin-storen är lokal; ett fel här får inte stoppa arkiveringen */
-      }
       await request(row)
       archived.push(durableId(row) || String(row.id))
     } catch {
@@ -2273,7 +2283,6 @@ function Pane() {
             current?.token === token ? { ...current, progress: { done, failed, total } } : current
           )
         },
-        pin: row => host.sessions.pin(durableId(row) || row.id, false),
         request: row =>
           host.request('session.archive', { archived: true, session_id: row.id, ...profileArg(row) }),
         rows
@@ -2703,10 +2712,9 @@ function Pane() {
 }
 
 /**
- * Visa panelen på ett uttryckligt användarkommando. `revealPane` rensar både en
- * sparad stängning och en sparad hideOnly-döljning, fäller upp zonen och
- * adopterar panelen igen — samma dörr appens egna flikkommandon använder.
- * Panelen kan därför aldrig bli permanent osynlig på en maskin.
+ * Panelen öppnar aldrig sig själv. En uppdatering får inte visa fliken för en
+ * användare som valde att dölja den; den nås med ⌘⇧E, kommandopaletten eller
+ * zonområdets meny. `revealPane` finns bara för de uttryckliga kommandona.
  */
 function revealPane() {
   if (typeof host?.revealPane === 'function') {
@@ -2745,36 +2753,6 @@ function togglePane() {
   revealPane()
 }
 
-/**
- * Engångsheal per pluginversion: första gången en ny version laddas visar
- * panelen sig själv. En sparad hideOnly-döljning från en tidigare installation
- * kan därför inte lämna fliken borta efter en uppdatering, samtidigt som en
- * döljning användaren gör efteråt respekteras tills nästa version.
- */
-const REVEAL_ONCE_KEY = 'hermes.desktop.session-view.revealOnce.v2'
-
-/** Försök på olika tider i stället för ett enda: vid uppstart registreras
- *  panelen innan layouten hunnit adoptera den, så ett tidigt `revealPane` kan
- *  träffa ett tomt träd. Ett enda försök kunde då bränna versionflaggan och
- *  lämna fliken borta hela sessionen. */
-const REVEAL_ATTEMPTS_MS = [400, 1_500, 4_000]
-
-function revealOnceForVersion() {
-  try {
-    if (window.localStorage.getItem(REVEAL_ONCE_KEY) === VERSION) {
-      return
-    }
-
-    window.localStorage.setItem(REVEAL_ONCE_KEY, VERSION)
-  } catch {
-    // Lagringen kan vara otillgänglig; då hoppar vi över healen i stället för
-    // att visa fliken vid varje start.
-    return
-  }
-
-  for (const delay of REVEAL_ATTEMPTS_MS) setTimeout(revealPane, delay)
-}
-
 export default {
   id: 'session-view',
   // Visningsnamnet i Inställningar. Raderna paras ihop med paketet via
@@ -2788,9 +2766,6 @@ export default {
 
     // Panelens egna strängar; appens aktiva språk väljer bundle.
     ctx.i18n?.register(MESSAGES)
-
-    revealOnceForVersion()
-
 
     const label = () => (_ctx?.i18n?.t ? _ctx.i18n.t('tab') : 'All')
     const longTitle = () => (_ctx?.i18n?.t ? _ctx.i18n.t('title') : 'SessionView')

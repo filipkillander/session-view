@@ -5,7 +5,7 @@
 # is pinned to the same commit so the picture is as immutable as the code.
 name: session-view
 repo: https://github.com/filipkillander/session-view
-sha: "cbed932065915153ea4296f5405782ac34221cdb"
+sha: "edadc2d821cdcc3c58a9437804c4104e12107700"
 subdir: ""
 title: SessionView
 description: 'Flat session list for the Hermes Desktop sidebar: one row per session across every
@@ -18,13 +18,13 @@ maintainer: Filip Killander
 tier: community
 category: desktop
 requires_hermes: ">=1.0.3"
-version: "1.0.0"
+version: "1.0.1"
 docs_url: https://github.com/filipkillander/session-view
-image: https://raw.githubusercontent.com/filipkillander/session-view/cbed932065915153ea4296f5405782ac34221cdb/assets/cover.png
+image: https://raw.githubusercontent.com/filipkillander/session-view/edadc2d821cdcc3c58a9437804c4104e12107700/assets/cover.png
 screenshots:
-  - https://raw.githubusercontent.com/filipkillander/session-view/cbed932065915153ea4296f5405782ac34221cdb/assets/screenshots/01-session-list.png
-  - https://raw.githubusercontent.com/filipkillander/session-view/cbed932065915153ea4296f5405782ac34221cdb/assets/screenshots/02-needs-you.png
-  - https://raw.githubusercontent.com/filipkillander/session-view/cbed932065915153ea4296f5405782ac34221cdb/assets/screenshots/03-recent-rows.png
+  - https://raw.githubusercontent.com/filipkillander/session-view/edadc2d821cdcc3c58a9437804c4104e12107700/assets/screenshots/01-session-list.png
+  - https://raw.githubusercontent.com/filipkillander/session-view/edadc2d821cdcc3c58a9437804c4104e12107700/assets/screenshots/02-needs-you.png
+  - https://raw.githubusercontent.com/filipkillander/session-view/edadc2d821cdcc3c58a9437804c4104e12107700/assets/screenshots/03-recent-rows.png
 readme: true
 platforms: []
 capabilities:

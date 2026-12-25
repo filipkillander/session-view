@@ -181,6 +181,11 @@ for:
 `requires_hermes: ">=1.0.3"` — the pane uses the Desktop pane API that exposes
 `revealPane` and `paneVisibility` and honours a `dock` placement.
 
+## Requirements
+
+Hermes Agent 1.0.3 or newer with Hermes Desktop (`requires_hermes: ">=1.0.3"`
+in `plugin.yaml`).
+
 ## Verify
 
 ```bash

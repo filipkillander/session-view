@@ -59,7 +59,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'session-view'
 
 /** Hålls i takt med VERSION-filen; används av engångshealen nedan. */
-const VERSION = '1.0.0'
+const VERSION = '1.0.1'
 /** Panelens registrerade id i värdens pane-register: `<plugin>:<pane>`. */
 const PANE_ID = `${ID}:list`
 const OPEN_ACTION = 'sessionview.open'

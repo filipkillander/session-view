@@ -2,6 +2,12 @@
 
 All notable changes follow Semantic Versioning.
 
+## 1.0.1 - 2026-12-25
+
+- Documentation: the README has a Requirements section and
+  `docs/catalog-entry.yaml` is pinned to the release commit. No code changed
+  from 1.0.0.
+
 ## 1.0.0 - 2026-12-16
 
 - **Produktnamnet är nu SessionView överallt**: paketet heter `session-view`

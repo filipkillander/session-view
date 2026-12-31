@@ -23,6 +23,13 @@ All notable changes follow Semantic Versioning.
   `parent_session_id`, `_branched_from` and `_reset_from`, and wire v2 appends
   them as the columns `n`, `b`, `r` (earlier columns keep their index). An
   older backend simply yields no nesting.
+- **Rename a chat from the row menu.** **Rename…** (sv: *Byt namn…*) turns the
+  row into a text field in place and writes through the app's fenced
+  `session.mutate` with operation `rename`, with the row's `runtime_revision`
+  (wire column `x`) as the fence. A stale revision gets one retry at the
+  owner's named revision; an unchanged title sends nothing.
+- **Docs.** Two screenshots: the branch tree under its parent and the view
+  menu.
 
 ## 1.0.2 - 2026-12-25
 

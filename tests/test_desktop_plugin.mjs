@@ -6,6 +6,8 @@ const pluginUrl = new URL('../desktop/plugin.js', import.meta.url)
 const source = fs.readFileSync(pluginUrl, 'utf8')
 const contributions = []
 const calls = []
+// Skriptade svar för enskilda RPC:er; ett test sätter den och nollar den igen.
+let requestScript = null
 
 // Uppstartshealen läser `window.localStorage` och schemalägger sina försök med
 // `setTimeout`. Testet äger båda: lagringen är en Map och timers samlas i en
@@ -226,6 +228,11 @@ const sdk = synthetic(
       request(method, params) {
         calls.push({ kind: 'request', method, params })
 
+        if (requestScript) {
+          const scripted = requestScript(method, params)
+          if (scripted !== undefined) return Promise.resolve(scripted)
+        }
+
         return Promise.resolve(
           method === 'session.branch_stored'
             ? { session_id: 'branch-live-1', stored_session_id: 'branch-1' }
@@ -286,7 +293,18 @@ const react = synthetic('react', ['useCallback', 'useEffect', 'useMemo', 'useRef
   module.setExport('useCallback', fn => fn)
   module.setExport('useEffect', () => {})
   module.setExport('useMemo', fn => fn())
-  module.setExport('useRef', value => ({ current: value }))
+  // React behåller samma ref-objekt mellan omritningar; stubben gör det med,
+  // nycklad per komponent-chain och hook-position, så en ref inte nollställs
+  // bara för att panelen ritar om sig (namnbytets Escape-vakt hänger på det).
+  module.setExport('useRef', value => {
+    if (!sessionState) return { current: value }
+
+    const slot = `ref:${sessionChain.map(fn => fn.name).join('>')}:${sessionCursor++}`
+
+    if (!sessionState.has(slot)) sessionState.set(slot, { current: value })
+
+    return sessionState.get(slot)
+  })
   module.setExport('useState', useStateStub)
 })
 
@@ -1826,11 +1844,11 @@ assert.equal(
 // (ingen nästning, ingen krasch).
 const branchWire = decodePayload({
   v: 2,
-  c: [...wireColumns, 'n', 'b', 'r'],
+  c: [...wireColumns, 'n', 'b', 'r', 'x'],
   pinned: [],
   recents: [
-    ['p', 'Förälder', '', 'lumi', 'desktop', '', '', 1796000000, 3, 0, 0, '', 0, '', '', ''],
-    ['b', 'Gren', '', 'lumi', 'desktop', '', '', 1796000010, 2, 0, 0, '', 0, 'p', 'p', '']
+    ['p', 'Förälder', '', 'lumi', 'desktop', '', '', 1796000000, 3, 0, 0, '', 0, '', '', '', 41],
+    ['b', 'Gren', '', 'lumi', 'desktop', '', '', 1796000010, 2, 0, 0, '', 0, 'p', 'p', '', 7]
   ],
   total: 2,
   errors: [],
@@ -1842,6 +1860,9 @@ assert.equal(branchWire.recents[0].parent_session_id, null, 'rot utan förälder
 assert.equal(branchWire.recents[1].parent_session_id, 'p', 'förälder ur n')
 assert.equal(branchWire.recents[1]._branched_from, 'p', 'grenmarkören ur b')
 assert.equal(branchWire.recents[1]._reset_from, null, '_reset_from ur r')
+assert.equal(branchWire.recents[0].runtime_revision, 41, 'revisionen ur x')
+assert.equal(branchWire.recents[1].runtime_revision, 7, 'radens egen revision följer med')
+assert.equal(decodePayload({ v: 2, c: wireColumns, pinned: [], recents: [['old']], total: 1 }).recents[0].runtime_revision, 0, 'en äldre backend utan x ger 0')
 
 // Ritat: grenen står under sin pinnade förälder, och radmenyn förgrenar.
 const parentRow = { ...sessionRow('g-parent', 900), pinned: true, title: 'Förälder' }
@@ -1934,3 +1955,115 @@ assert.ok(
 )
 
 endSession()
+
+// ── Byt namn från radmenyn: samma fencade skrivning som appens toppflik ─────
+//
+// Menyvalet gör raden till ett textfält (Enter sparar, Escape ångrar) och
+// skriver via `session.mutate` med operation `rename`, med radens egen revision
+// som fence. Servern svarar `revision_conflict` med sin nuvarande revision om
+// raden hunnit ändras — då gör panelen ett enda nytt försök med den, aldrig en
+// tyst överskrivning.
+
+{
+  const renameRow = { ...sessionRow('rn-1', 30), title: 'Gammalt namn', runtime_revision: 57 }
+  const renamePayload = sessionPayload({ pinned: [], recents: [renameRow], recentsTotal: 1, total: 1 })
+
+  installBackend({})
+  sessionBackend.mainPoll = renamePayload
+  sessionBackend.main = () => renamePayload
+  beginSession()
+
+  const findRenameItem = node =>
+    collect(
+      node,
+      item => typeof item.props?.onSelect === 'function' && flatText(item).includes('Byt namn')
+    )[0]
+  const findRenameInput = node =>
+    collect(node, item => item.type === 'input' && item.props?.['data-rename-input'] === 'rn-1')[0]
+
+  const renameTree = renderSession()
+  assert.ok(findRenameItem(renameTree), 'radmenyn erbjuder namnbyte')
+
+  calls.length = 0
+  findRenameItem(renameTree).props.onSelect()
+  const editingTree = renderSession()
+  const renameInput = findRenameInput(editingTree)
+  assert.ok(renameInput, 'raden blir ett textfält')
+  assert.equal(renameInput.props.value, 'Gammalt namn', 'fältet börjar med nuvarande titel')
+
+  renameInput.props.onChange({ target: { value: 'Nytt namn' } })
+  const typedInput = findRenameInput(renderSession())
+  assert.equal(typedInput.props.value, 'Nytt namn', 'det man skriver blir fältets värde')
+
+  typedInput.props.onKeyDown({ key: 'Enter', preventDefault() {}, target: { value: 'Nytt namn' } })
+  await drainPage()
+  await drainPage()
+
+  const renameCall = calls.find(call => call.kind === 'request' && call.method === 'session.mutate')
+  assert.ok(renameCall, 'namnbytet går via appens fencade session.mutate')
+  assert.equal(renameCall.params.operation, 'rename')
+  assert.equal(renameCall.params.session_id, 'rn-1')
+  assert.equal(renameCall.params.expected_revision, 57, 'radens revision är fencen')
+  assert.equal(renameCall.params.payload.title, 'Nytt namn')
+  assert.match(String(renameCall.params.request_id), /^rename-/, 'stabil id per försök')
+  assert.equal(renameCall.params.profile, undefined, 'samma profil som den aktiva lämnas tom')
+  assert.ok(
+    calls.some(call => call.kind === 'notify' && call.payload?.message === 'Namnet ändrat'),
+    'kvittot säger att namnet ändrats'
+  )
+  assert.equal(findRenameInput(renderSession()), undefined, 'fältet stängs efter sparningen')
+
+  // Escape ångrar — och en blur som följer efter Escape skickar inget anrop.
+  calls.length = 0
+  findRenameItem(renderSession()).props.onSelect()
+  const escInput = findRenameInput(renderSession())
+  escInput.props.onKeyDown({ key: 'Escape', preventDefault() {}, target: { value: 'Inget namn' } })
+  assert.equal(findRenameInput(renderSession()), undefined, 'Escape stänger fältet')
+  escInput.props.onBlur({ target: { value: 'Inget namn' } })
+  await drainPage()
+  assert.equal(
+    calls.filter(call => call.kind === 'request' && call.method === 'session.mutate').length,
+    0,
+    'Escape och blur efter Escape skickar inget anrop'
+  )
+
+  // En titel som inte ändrats skickar inget anrop alls.
+  calls.length = 0
+  findRenameItem(renderSession()).props.onSelect()
+  const sameInput = findRenameInput(renderSession())
+  sameInput.props.onKeyDown({ key: 'Enter', preventDefault() {}, target: { value: 'Gammalt namn' } })
+  await drainPage()
+  assert.equal(
+    calls.filter(call => call.kind === 'request' && call.method === 'session.mutate').length,
+    0,
+    'samma titel skickar inget anrop'
+  )
+
+  // Föråldrad revision: servern namnger sin nuvarande och panelen försöker en gång.
+  calls.length = 0
+  let attempts = 0
+  requestScript = method => {
+    if (method !== 'session.mutate') return undefined
+    attempts += 1
+    if (attempts === 1) {
+      return Promise.reject(
+        Object.assign(new Error('revision_conflict'), {
+          data: { reason: 'revision_conflict', revision: 99 }
+        })
+      )
+    }
+    return { ok: true, session_id: 'rn-1', revision: 100 }
+  }
+  findRenameItem(renderSession()).props.onSelect()
+  const retryInput = findRenameInput(renderSession())
+  retryInput.props.onKeyDown({ key: 'Enter', preventDefault() {}, target: { value: 'Tredje namnet' } })
+  await drainPage()
+  await drainPage()
+  await drainPage()
+  const retryCalls = calls.filter(call => call.kind === 'request' && call.method === 'session.mutate')
+  assert.equal(retryCalls.length, 2, 'ett nytt försök efter revision_conflict')
+  assert.equal(retryCalls[1].params.expected_revision, 99, 'det nya försöket bär serverns nuvarande revision')
+  requestScript = null
+
+  endSession()
+}

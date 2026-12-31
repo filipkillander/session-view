@@ -145,6 +145,9 @@ function decodeRow(row, at) {
     parent_session_id: value('n') || null,
     _branched_from: value('b') || null,
     _reset_from: value('r') || null,
+    // Revisionen som namnbytets fence skickar; saknas den (äldre backend) är
+    // den 0 och då får servern svara med sitt nuvarande värde.
+    runtime_revision: Number(value('x') || 0),
     last_active: Number(value('a') || 0),
     started_at: 0,
     message_count: Number(value('m') || 0),
@@ -469,6 +472,9 @@ const MESSAGES = {
     noPlatforms: 'No platforms in the list',
     now: 'now',
     onlyPlatform: label => `Show only ${label}`,
+    rename: 'Rename…',
+    renameFailed: 'Could not rename the chat',
+    renamed: 'Chat renamed',
     openTab: 'Open in new tab',
     openWindow: 'Open in its own window',
     pin: 'Pin',
@@ -622,6 +628,9 @@ const MESSAGES = {
     platformsCount: count => `${count} plattformar`,
     profilesError: count => `${count} profil(er) kunde inte läsas`,
     recents: 'Senaste',
+    rename: 'Byt namn…',
+    renameFailed: 'Kunde inte byta namn',
+    renamed: 'Namnet ändrat',
     refresh: 'Uppdatera',
     refreshLabel: 'Uppdatera listan',
     kanbanCards: count => `${count} kort`,
@@ -1682,7 +1691,7 @@ function MoveToProjectItems({ onMove, row, t }) {
   })
 }
 
-function SessionMenu({ onArchive, onBranch, onMove, onOnlyPlatform, onOpen, onTogglePin, onlyThis, pinRow, row, t }) {
+function SessionMenu({ onArchive, onBranch, onMove, onOnlyPlatform, onOpen, onRename, onTogglePin, onlyThis, pinRow, row, t }) {
   const pinnedRow = pinRow || row
   const pinned = Boolean(pinnedRow.pinned)
 
@@ -1717,6 +1726,16 @@ function SessionMenu({ onArchive, onBranch, onMove, onOnlyPlatform, onOpen, onTo
           children: [
             jsx(Codicon, { name: 'repo-forked', size: '0.8125rem' }),
             jsx('span', { children: t('branch') })
+          ]
+        })
+      }),
+      jsx(ContextMenuItem, {
+        onSelect: () => onRename(row),
+        children: jsxs('span', {
+          className: 'flex items-center gap-2',
+          children: [
+            jsx(Codicon, { name: 'edit', size: '0.8125rem' }),
+            jsx('span', { children: t('rename') })
           ]
         })
       }),
@@ -1879,7 +1898,7 @@ function RowCounts({ row, t }) {
   })
 }
 
-function SessionRow({ depth = 0, focusedId, onArchive, onBranch, onMove, onOnlyPlatform, onOpen, onTogglePin, rootRow, row, status, t, view }) {
+function SessionRow({ depth = 0, focusedId, onArchive, onBranch, onMove, onOnlyPlatform, onOpen, onRename, onRenameCancel, onRenameChange, onRenameCommit, onTogglePin, renameValue, rootRow, row, status, t, view }) {
   // En gren hör till sin förälder: pin-statusen är trädets, så Pinnade bär
   // hela grenen och en pin-knapp på en gren pinner förälder-chatten.
   const pinRow = rootRow || row
@@ -1908,6 +1927,46 @@ function SessionRow({ depth = 0, focusedId, onArchive, onBranch, onMove, onOnlyP
           ? t('flagQuiet', formatAge(row?.last_active, t('now'), t))
           : null
   const tooltip = [title, note, stateHint, focused ? t('focusedHint') : null].filter(Boolean).join('\n')
+
+  // Namnbyte från radmenyn: raden blir ett textfält på samma plats, så man ser
+  // vad man döper om medan man skriver. Enter och klick utanför sparar, Escape
+  // ångrar — och en titel som inte ändrats skickar inget anrop alls.
+  if (renameValue !== null && renameValue !== undefined) {
+    return jsx('div', {
+      className: 'relative flex items-stretch',
+      children: jsxs('div', {
+        className: 'flex w-full min-w-0 items-center gap-1.5 rounded-[6px] py-1 pl-2 pr-2',
+        children: [
+          depth > 0
+            ? jsx('span', {
+                'aria-hidden': 'true',
+                className: 'shrink-0 rounded-bl-[3px] border-b border-l border-(--ui-stroke-secondary)',
+                style: { height: 10, marginLeft: (depth - 1) * 12, width: 7 }
+              })
+            : null,
+          jsx('input', {
+            autoFocus: true,
+            'aria-label': t('rename'),
+            'data-rename-input': row.id,
+            className:
+              'min-w-0 flex-1 rounded-[4px] border border-(--ui-stroke-secondary) bg-transparent px-1.5 py-0.5 text-[0.8125rem] text-foreground outline-none focus:border-(--theme-primary)',
+            value: renameValue,
+            onBlur: event => onRenameCommit(row, event.target.value),
+            onChange: event => onRenameChange(event.target.value),
+            onKeyDown: event => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                onRenameCommit(row, event.target.value)
+              } else if (event.key === 'Escape') {
+                event.preventDefault()
+                onRenameCancel()
+              }
+            }
+          })
+        ]
+      })
+    })
+  }
 
   return jsxs(ContextMenu, {
     children: [
@@ -2031,7 +2090,7 @@ function SessionRow({ depth = 0, focusedId, onArchive, onBranch, onMove, onOnlyP
           ]
         })
       }),
-      jsx(SessionMenu, { onArchive, onBranch, onMove, onOnlyPlatform, onOpen, onTogglePin, onlyThis, pinRow, row, t })
+      jsx(SessionMenu, { onArchive, onBranch, onMove, onOnlyPlatform, onOpen, onRename, onTogglePin, onlyThis, pinRow, row, t })
     ]
   })
 }
@@ -2172,6 +2231,12 @@ function Pane() {
   // Städningen (bulk-arkivering) är en liten tillståndsmaskin: räkna, bekräfta,
   // arkivera, kvittera. Ingenting arkiveras förrän användaren tryckt Arkivera.
   const [cleanup, setCleanup] = useState(null)
+  // Raden som just nu döps om (id + texten i fältet). `renameActiveRef` skiljer
+  // Enter från Escape innan fältet hunnit försvinna, `renamingRef` stänger
+  // dörren mot ett andra anrop medan det första är i luften.
+  const [renameDraft, setRenameDraft] = useState(null)
+  const renameActiveRef = useRef(null)
+  const renamingRef = useRef(null)
 
   // Sessionen som är öppen i det här fönstret markeras i listan, så man ser
   // var man är någonstans bland alla hundratals trådar.
@@ -2624,6 +2689,80 @@ function Pane() {
     [refresh]
   )
 
+  /**
+   * Byt namn från radmenyn: samma skrivning som appens egen rename, den fencade
+   * `session.mutate` med operation `rename`. Servern avvisar en föråldrad
+   * revision med ett rent `revision_conflict` som namnger sin nuvarande, så ett
+   * enda försök med den räcker — ett namnbyte kan därför aldrig skriva över
+   * någon annans ändring. En titel som inte ändrats skickar inget anrop alls.
+   */
+  const startRename = useCallback(
+    row => {
+      const id = row?.id
+      if (!id) return
+
+      renameActiveRef.current = id
+      setRenameDraft({ id, value: titleOf(row, t) })
+    },
+    [t]
+  )
+
+  const changeRename = useCallback(value => {
+    setRenameDraft(current => (current ? { ...current, value } : current))
+  }, [])
+
+  const cancelRename = useCallback(() => {
+    renameActiveRef.current = null
+    setRenameDraft(null)
+  }, [])
+
+  const commitRename = useCallback(
+    (row, rawValue) => {
+      if (renameActiveRef.current !== row?.id) return
+
+      renameActiveRef.current = null
+      setRenameDraft(null)
+
+      const id = row?.id
+      const next = String(rawValue ?? '').trim()
+      const before = titleOf(row, t).trim()
+
+      if (!id || !next || next === before || renamingRef.current) return
+
+      renamingRef.current = id
+
+      const request = (revision, retried) =>
+        Promise.resolve(
+          host.request('session.mutate', {
+            session_id: id,
+            request_id: `rename-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+            expected_revision: revision,
+            operation: 'rename',
+            payload: { title: next },
+            ...profileArg(row)
+          })
+        ).catch(error => {
+          const data = error?.data
+          if (!retried && data?.reason === 'revision_conflict' && typeof data.revision === 'number') {
+            return request(data.revision, true)
+          }
+
+          throw error
+        })
+
+      request(Number(row.runtime_revision) || 0, false)
+        .then(() => {
+          host.notify?.({ durationMs: 2_000, kind: 'success', message: tr('renamed') })
+          refresh()
+        })
+        .catch(error => host.notifyError?.(error, tr('renameFailed')))
+        .finally(() => {
+          renamingRef.current = null
+        })
+    },
+    [refresh, t]
+  )
+
   const retry = useCallback(() => {
     setBust(value => value + 1)
   }, [])
@@ -2699,6 +2838,10 @@ function Pane() {
     onMove: moveToProject,
     onOnlyPlatform: onlyPlatform,
     onOpen: open,
+    onRename: startRename,
+    onRenameCancel: cancelRename,
+    onRenameChange: changeRename,
+    onRenameCommit: commitRename,
     onToggleFamily: toggleFamily,
     onTogglePin: togglePin,
     t,
@@ -2830,7 +2973,7 @@ function Pane() {
                   }),
                   !collapsed.attention &&
                     rows.attention.map(item =>
-                      jsx(SessionRow, { depth: item.depth, rootRow: item.rootRow, row: item.row, status: item.status, ...rowProps }, durableId(item.row))
+                      jsx(SessionRow, { depth: item.depth, renameValue: renameDraft && renameDraft.id === item.row.id ? renameDraft.value : null, rootRow: item.rootRow, row: item.row, status: item.status, ...rowProps }, durableId(item.row))
                     )
                 ]
               })
@@ -2854,7 +2997,7 @@ function Pane() {
                   }),
                   !collapsed.pinned &&
                     rows.pinned.map(item =>
-                      jsx(SessionRow, { depth: item.depth, rootRow: item.rootRow, row: item.row, status: item.status, ...rowProps }, durableId(item.row))
+                      jsx(SessionRow, { depth: item.depth, renameValue: renameDraft && renameDraft.id === item.row.id ? renameDraft.value : null, rootRow: item.rootRow, row: item.row, status: item.status, ...rowProps }, durableId(item.row))
                     )
                 ]
               })
@@ -2878,7 +3021,7 @@ function Pane() {
                   }),
                   !collapsed.recents &&
                     rows.recents.map(item =>
-                      jsx(SessionRow, { depth: item.depth, rootRow: item.rootRow, row: item.row, status: item.status, ...rowProps }, durableId(item.row))
+                      jsx(SessionRow, { depth: item.depth, renameValue: renameDraft && renameDraft.id === item.row.id ? renameDraft.value : null, rootRow: item.rootRow, row: item.row, status: item.status, ...rowProps }, durableId(item.row))
                     )
                 ]
               })

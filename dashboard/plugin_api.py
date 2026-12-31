@@ -98,6 +98,10 @@ _FIELDS = (
     "parent_session_id",
     "_branched_from",
     "_reset_from",
+    # Revisionsräknaren som appens fencade mutationer kräver: namnbytet från
+    # radmenyn skickar den som `expected_revision` och får ett rent avslag om
+    # raden hunnit ändras i stället för att skriva över någon annans ändring.
+    "runtime_revision",
 )
 
 _PREVIEW_LIMIT = 240
@@ -130,6 +134,7 @@ _WIRE_COLUMNS = (
     "n",  # parent_session_id — föräldern en gren hör under
     "b",  # _branched_from — grenmarkören (/branch)
     "r",  # _reset_from — /new eller rotation, ingen gren
+    "x",  # runtime_revision — fencen för ett namnbyte från radmenyn
 )
 
 _FLAG_PINNED = 1
@@ -182,6 +187,7 @@ def _wire_row(row: dict[str, object]) -> list[object]:
         row.get("parent_session_id") or "",
         row.get("_branched_from") or "",
         row.get("_reset_from") or "",
+        int(_number(row.get("runtime_revision"))),
     ]
 
 
@@ -284,7 +290,7 @@ def project_row(row: dict[str, object]) -> dict[str, object]:
         value = row.get(field)
         if field in ("last_active", "started_at"):
             projected[field] = _number(value)
-        elif field == "message_count":
+        elif field in ("message_count", "runtime_revision"):
             try:
                 projected[field] = int(value)  # type: ignore[arg-type]
             except (TypeError, ValueError):

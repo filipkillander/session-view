@@ -661,23 +661,27 @@ class WireV2Tests(unittest.TestCase):
 
     def test_branch_link_fields_travel_in_the_compact_wire(self):
         namespace = load_module()
-        parent = namespace["project_row"](row("p", last_active=100))
+        parent = namespace["project_row"](row("p", last_active=100, runtime_revision=41))
         child = namespace["project_row"](
-            row("b", last_active=110, parent_session_id="p", _branched_from="p")
+            row("b", last_active=110, parent_session_id="p", _branched_from="p", runtime_revision=7)
         )
         self.assertIsNone(parent["parent_session_id"])
         self.assertEqual(child["parent_session_id"], "p")
         self.assertEqual(child["_branched_from"], "p")
         self.assertIsNone(child["_reset_from"])
+        self.assertEqual(parent["runtime_revision"], 41, "revisionen är ett tal, inte text")
 
         encoded = self.encoded(namespace, self.payload(namespace, [parent, child]))
         positions = {key: index for index, key in enumerate(encoded["c"])}
-        self.assertEqual(encoded["c"][-3:], ["n", "b", "r"], "kolumnerna ligger sist, gamla index orörda")
+        self.assertEqual(
+            encoded["c"][-4:], ["n", "b", "r", "x"], "kolumnerna ligger sist, gamla index orörda"
+        )
 
         rows = {wire[positions["i"]]: wire for wire in encoded["recents"]}
         self.assertEqual(rows["b"][positions["n"]], "p")
         self.assertEqual(rows["b"][positions["b"]], "p")
         self.assertEqual(rows["b"][positions["r"]], "")
+        self.assertEqual(rows["b"][positions["x"]], 7, "revisionen följer med för namnbytets fence")
         self.assertEqual(rows["p"][positions["n"]], "", "roten har ingen förälder")
 
 

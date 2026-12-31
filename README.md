@@ -46,9 +46,9 @@ Its visibility is stored per machine.
   left edge, heavier title and `aria-current`. The list scrolls a focused row
   into view when focus moves to a session outside the visible field.
 - **Hover** shows a pin button; pinned rows always show it.
-- **Right-click** gives the row menu: **Branch chat**, pin/unpin, move to
-  project, **Show only \<platform\>**, archive. An archived row leaves the list
-  immediately; a failed archive puts it back.
+- **Right-click** gives the row menu: **Branch chat**, **Rename…**,
+  pin/unpin, move to project, **Show only \<platform\>**, archive. An archived
+  row leaves the list immediately; a failed archive puts it back.
 - **Branch chat** forks the chat through the app's own `session.branch_stored`
   RPC (the same call "Branch from here" makes) and opens the branch directly.
   A branch is always drawn under its parent, indented with a small elbow, at
@@ -56,6 +56,12 @@ Its visibility is stored per machine.
   waiting for an answer lifts the whole tree to **Needs you**. The tree sorts
   by its freshest member, pinning a branch pins the parent conversation, and
   `/new` or the daily rotation is never shown as a branch.
+- **Rename…** turns the row into a text field in place (Enter or clicking away
+  saves, Escape cancels) and writes through the app's fenced `session.mutate`
+  with operation `rename` — the same call the tab's own rename makes. The write
+  carries the row's revision, so a stale list gets a clean `revision_conflict`
+  and one retry at the owner's current revision instead of overwriting someone
+  else's edit. A title that did not change sends nothing.
 
 ### Filters and sorting
 
@@ -128,6 +134,10 @@ confirmation.
 
 ![Recent rows: status word, platform and age](assets/screenshots/03-recent-rows.png)
 
+![A branch drawn under its pinned parent, indented with an elbow](assets/screenshots/04-branch-under-parent.png)
+
+![The view menu: filters, sort, clear filter and the archive sweeps](assets/screenshots/05-view-menu.png)
+
 ## Architecture
 
 - **Desktop source**: `desktop/plugin.js` — one pane,
@@ -154,10 +164,11 @@ confirmation.
   all kanban boards. 500 rows cost about 25 ms. The sources are optional — a
   missing one gives the row a defined empty shape, never half a field.
 - The pane writes pins through `host.sessions.pin` (the same store as the row's
-  ⇧-click), and archiving, branching and project moves through the gateway RPCs
-  `session.archive`, `session.branch_stored` and `session.workspace.move` — the
-  same calls the app's own row menu makes. A branch copies the source chat's
-  history into a new session; the source is untouched.
+  ⇧-click), and archiving, branching, renaming and project moves through the
+  gateway RPCs `session.archive`, `session.branch_stored`, `session.mutate`
+  (`rename`) and `session.workspace.move` — the same calls the app's own row
+  menu makes. A branch copies the source chat's history into a new session; the
+  source is untouched.
 
 The Desktop half and the gateway half can live on different machines; resolve
 each target separately.
@@ -182,11 +193,12 @@ for:
   lease in `state.db` and the kanban board databases for card counts. Nothing
   outside the Hermes home is read.
 - **Writes.** Only through the app's own surfaces: the pin store,
-  `session.archive`, `session.branch_stored` and `session.workspace.move`, and
-  they act on sessions in any profile. Branching copies the chat's history into
-  a new session and leaves the original untouched. Archived sessions keep their
-  messages. The bulk archive leaves pinned sessions and sessions with a live
-  turn out, and never unpins a row it archives.
+  `session.archive`, `session.branch_stored`, `session.mutate` (`rename`) and
+  `session.workspace.move`, and they act on sessions in any profile. Renaming
+  sends the row's revision as its fence. Branching copies the chat's history
+  into a new session and leaves the original untouched. Archived sessions keep
+  their messages. The bulk archive leaves pinned sessions and sessions with a
+  live turn out, and never unpins a row it archives.
 - **No self-opening UI.** The pane is opened only by ⌘⇧E, the command palette or
   the zone menu; an update does not open it.
 - **Network.** None. No telemetry, no analytics, no third-party host, no remote

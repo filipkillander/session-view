@@ -2,6 +2,28 @@
 
 All notable changes follow Semantic Versioning.
 
+## 1.1.0 - 2026-12-31
+
+- **Branch a chat from the row menu.** **Branch chat** (sv: *Förgrena
+  chatten*) forks the selected chat through the app's own
+  `session.branch_stored` RPC — the same call the app's "Branch from here"
+  makes — and opens the branch directly. The whole history is copied; the
+  original is untouched, and a repeated attempt reuses one idempotency key so
+  a lost reply never makes two branches.
+- **Branches are drawn under their parent, like threads in Discord.** A branch
+  row is indented with a small elbow under the chat it came from, at any
+  depth. It always belongs to its parent's section: a pinned parent carries
+  its branches in **Pinned**, and a branch that waits for an answer lifts the
+  whole tree to **Needs you**. A tree sorts by its freshest member, so a new
+  branch lifts the conversation instead of leaving the parent behind. Pinning
+  a branch pins the parent conversation. `/new` and the daily rotation
+  (`_reset_from`) are not branches, and a branch whose parent is outside the
+  window is drawn as a root.
+- **The list carries the branch link.** `/sessions` now projects
+  `parent_session_id`, `_branched_from` and `_reset_from`, and wire v2 appends
+  them as the columns `n`, `b`, `r` (earlier columns keep their index). An
+  older backend simply yields no nesting.
+
 ## 1.0.2 - 2026-12-25
 
 - **Bulk archive never touches pinned or running sessions.** A pinned session

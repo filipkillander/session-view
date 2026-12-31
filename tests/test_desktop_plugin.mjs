@@ -226,7 +226,11 @@ const sdk = synthetic(
       request(method, params) {
         calls.push({ kind: 'request', method, params })
 
-        return Promise.resolve({ ok: true, projects: [] })
+        return Promise.resolve(
+          method === 'session.branch_stored'
+            ? { session_id: 'branch-live-1', stored_session_id: 'branch-1' }
+            : { ok: true, projects: [] }
+        )
       },
       state: {
         profile: { get: () => 'lumi' },
@@ -1260,7 +1264,7 @@ assert.equal(grouped.all, 3)
 // och ett svar i den gamla formen måste gå rakt igenom — annars blir panelen
 // tom när bara ena halvan är uppdaterad.
 
-const { decodePayload, decodeRow } = pluginModule.namespace.__test
+const { branchParentOf, decodePayload, decodeRow } = pluginModule.namespace.__test
 
 const wireColumns = ['i', 't', 'v', 'p', 's', 'h', 'l', 'a', 'm', 'f', 'k', 'u', 'g']
 const wireBody = {
@@ -1725,6 +1729,208 @@ assert.equal(
   rowOrder(dupDone).length,
   new Set(rowOrder(dupDone)).size,
   'ingen rad renderas två gånger, trots överlappande sidor'
+)
+
+endSession()
+
+
+// ── Grenar: alltid under sin förälder, och en knapp som förgrenar ───────────
+//
+// En gren känns igen på `_branched_from` (eller `parent_session_id` för äldre
+// grenar) och hänger alltid under förälder-chatten: föräldern bestämmer
+// sektionen, så en pinnad förälder bär sina grenar i Pinnade och en väntande
+// gren lyfter hela trädet till "Behöver dig". `/new` och rotation bär
+// `_reset_from` och är inga grenar.
+
+assert.equal(branchParentOf({ _branched_from: 'p', parent_session_id: 'p' }), 'p', 'en /branch-gren')
+assert.equal(branchParentOf({ parent_session_id: 'p' }), 'p', 'äldre gren utan markör')
+assert.equal(branchParentOf({ parent_session_id: 'p', _reset_from: 'p' }), null, '/new och rotation är inga grenar')
+assert.equal(branchParentOf({ source: 'subagent', parent_session_id: 'p' }), null, 'underagenter är inga grenar')
+assert.equal(branchParentOf({}), null, 'en rot har ingen förälder')
+
+const t0 = nowMs / 1000
+const branchRow = (id, parent, extra = {}) => ({
+  id,
+  last_active: t0 - 100,
+  ...(parent ? { parent_session_id: parent, _branched_from: parent } : null),
+  ...extra
+})
+
+const branchGrouped = groupRows(
+  [
+    branchRow('gparent', null, { last_active: t0 - 900, pinned: true }),
+    branchRow('gchild', 'gparent', { last_active: t0 - 10 }),
+    branchRow('ggrand', 'gchild', { last_active: t0 - 5 }),
+    branchRow('gloner', null, { last_active: t0 - 60 })
+  ],
+  { ...VIEW_DEFAULT_JSON },
+  new Map()
+)
+assert.equal(
+  branchGrouped.pinned.map(item => item.row.id).join(','),
+  'gparent,gchild,ggrand',
+  'en pinnad förälder bär hela grenen i Pinnade'
+)
+assert.equal(branchGrouped.pinned.map(item => item.depth).join(','), '0,1,2', 'djup per nivå')
+assert.equal(branchGrouped.pinned[1].rootRow.id, 'gparent', 'raden bär sitt träd')
+assert.equal(branchGrouped.recents.map(item => item.row.id).join(','), 'gloner')
+assert.equal(branchGrouped.total, 4, 'alla rader räknas en gång')
+
+const waitingBranchTree = groupRows(
+  [
+    branchRow('wparent', null, { last_active: t0 - 900 }),
+    branchRow('wbranch', 'wparent', { last_active: t0 - 5, kanban: { waiting: 1 } })
+  ],
+  { ...VIEW_DEFAULT_JSON },
+  new Map()
+)
+assert.equal(
+  waitingBranchTree.attention.map(item => item.row.id).join(','),
+  'wparent,wbranch',
+  'en gren som väntar lyfter hela trädet till Behöver dig'
+)
+assert.equal(waitingBranchTree.attention.map(item => item.depth).join(','), '0,1', 'grenen ritas under sin förälder')
+assert.equal(waitingBranchTree.recents.length, 0, 'ingen rad visas i två sektioner')
+
+const orphanBranch = groupRows([branchRow('obranch', 'outside-window', {})], { ...VIEW_DEFAULT_JSON }, new Map())
+assert.equal(orphanBranch.recents.length, 1)
+assert.equal(orphanBranch.recents[0].depth, 0, 'en gren vars förälder saknas i listan ritas som rot')
+
+const cyclicGrouped = groupRows(
+  [
+    { id: 'x', last_active: t0 - 10, parent_session_id: 'y', _branched_from: 'y' },
+    { id: 'y', last_active: t0 - 20, parent_session_id: 'x', _branched_from: 'x' }
+  ],
+  { ...VIEW_DEFAULT_JSON },
+  new Map()
+)
+assert.equal(cyclicGrouped.recents.length, 2, 'en cykel tappar ingen rad')
+assert.ok(cyclicGrouped.recents.every(item => item.depth === 0), 'cykeln bryts till två rötter')
+
+const liftedGrouped = groupRows(
+  [
+    branchRow('lpold', null, { last_active: t0 - 5000 }),
+    branchRow('lpnewer', null, { last_active: t0 - 100 }),
+    branchRow('lpbranch', 'lpold', { last_active: t0 - 1 })
+  ],
+  { ...VIEW_DEFAULT_JSON },
+  new Map()
+)
+assert.equal(
+  liftedGrouped.recents.map(item => item.row.id).join(','),
+  'lpold,lpbranch,lpnewer',
+  'grenens aktivitet lyfter hela trädet'
+)
+
+// Wire v2: gren-kolumnerna n/b/r följer med och en backend utan dem ger noll
+// (ingen nästning, ingen krasch).
+const branchWire = decodePayload({
+  v: 2,
+  c: [...wireColumns, 'n', 'b', 'r'],
+  pinned: [],
+  recents: [
+    ['p', 'Förälder', '', 'lumi', 'desktop', '', '', 1796000000, 3, 0, 0, '', 0, '', '', ''],
+    ['b', 'Gren', '', 'lumi', 'desktop', '', '', 1796000010, 2, 0, 0, '', 0, 'p', 'p', '']
+  ],
+  total: 2,
+  errors: [],
+  count: 2,
+  recents_total: 2,
+  has_more: false
+})
+assert.equal(branchWire.recents[0].parent_session_id, null, 'rot utan förälder')
+assert.equal(branchWire.recents[1].parent_session_id, 'p', 'förälder ur n')
+assert.equal(branchWire.recents[1]._branched_from, 'p', 'grenmarkören ur b')
+assert.equal(branchWire.recents[1]._reset_from, null, '_reset_from ur r')
+
+// Ritat: grenen står under sin pinnade förälder, och radmenyn förgrenar.
+const parentRow = { ...sessionRow('g-parent', 900), pinned: true, title: 'Förälder' }
+const childRow = {
+  ...sessionRow('g-child', 10),
+  title: 'Gren',
+  parent_session_id: 'g-parent',
+  _branched_from: 'g-parent'
+}
+const otherRow = { ...sessionRow('g-other', 60), title: 'Annat' }
+const branchPayload = sessionPayload({
+  pinned: [parentRow],
+  recents: [childRow, otherRow],
+  recentsTotal: 2,
+  total: 3
+})
+
+installBackend({})
+sessionBackend.mainPoll = branchPayload
+sessionBackend.main = () => branchPayload
+beginSession()
+
+const branchTree = renderSession()
+assert.deepEqual(rowOrder(branchTree), ['g-parent', 'g-child', 'g-other'], 'grenen står direkt under sin förälder')
+
+const childButton = collect(
+  branchTree,
+  node => node.type === 'button' && node.props?.['data-session-id'] === 'g-child'
+)[0]
+assert.equal(childButton.props['data-branch-depth'], '1', 'grenen bär sitt djup')
+const parentButton = collect(
+  branchTree,
+  node => node.type === 'button' && node.props?.['data-session-id'] === 'g-parent'
+)[0]
+assert.equal(parentButton.props['data-branch-depth'], undefined, 'föräldern är ingen gren')
+
+const branchLabel = flatText(branchTree)
+assert.ok(branchLabel.includes('Förgrena chatten'), 'radmenyn erbjuder förgrening')
+// Pinnad förälder: varken föräldern eller grenen bär pin-knappen (de är pinnade).
+const pinButtons = collect(
+  branchTree,
+  node => typeof node.props?.onClick === 'function' && node.props?.title === 'Pinna' && node.props?.['aria-label']
+)
+assert.equal(pinButtons.length, 1, 'bara den opinnade raden bär pin-knappen')
+
+calls.length = 0
+const branchItems = collect(
+  branchTree,
+  node =>
+    node.props?.disabled !== true &&
+    typeof node.props?.onSelect === 'function' &&
+    flatText(node).includes('Förgrena chatten')
+)
+assert.equal(branchItems.length, 3, 'varje rad i listan har menyvalet')
+const branchItem = branchItems[1] // raderna ritas i ordning: förälder, gren, annat
+assert.ok(branchItem, 'menyvalet finns')
+branchItem.props.onSelect()
+await drainPage()
+await drainPage()
+
+const branchCall = calls.find(call => call.kind === 'request' && call.method === 'session.branch_stored')
+assert.ok(branchCall, 'förgreningen använder appens egen lagrade-gren-RPC')
+assert.equal(branchCall.params.parent_session_id, 'g-child', 'grenen skapas från raden man valde')
+assert.equal(branchCall.params.source, 'desktop')
+assert.match(String(branchCall.params.idempotency_key), /^branch-/, 'stabil nyckel per försök')
+assert.equal(branchCall.params.profile, undefined, 'samma profil som den aktiva lämnas tom')
+const branchOpen = calls.find(call => call.kind === 'open' && call.id === 'branch-1')
+assert.ok(branchOpen, 'den nya grenen öppnas direkt')
+assert.equal(branchOpen.options.intent, 'in-place')
+assert.ok(
+  calls.some(call => call.kind === 'notify' && call.payload?.message === 'Gren skapad'),
+  'kvittot säger att grenen skapades'
+)
+
+// Den egna raden förgrenar i sin tur (gren av en gren).
+calls.length = 0
+const childItem = collect(
+  branchTree,
+  node =>
+    node.props?.disabled !== true &&
+    typeof node.props?.onSelect === 'function' &&
+    flatText(node).includes('Förgrena chatten')
+)[1]
+childItem.props.onSelect()
+await drainPage()
+await drainPage()
+assert.ok(
+  calls.some(call => call.kind === 'request' && call.method === 'session.branch_stored'),
+  'en gren kan förgrena sig igen'
 )
 
 endSession()

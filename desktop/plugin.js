@@ -140,6 +140,11 @@ function decodeRow(row, at) {
     handoff_platform: value('h') || null,
     handoff_state: null,
     _lineage_root_id: value('l') || null,
+    // Gren-relationen: följer bara med från en backend som känner wire-kolumnerna
+    // (n/b/r); en äldre backend ger tomma värden och då ritas ingen nästning.
+    parent_session_id: value('n') || null,
+    _branched_from: value('b') || null,
+    _reset_from: value('r') || null,
     last_active: Number(value('a') || 0),
     started_at: 0,
     message_count: Number(value('m') || 0),
@@ -415,6 +420,9 @@ const MESSAGES = {
     ageMonth: 'mo',
     attention: 'Needs you',
     attentionHint: 'Waiting for your answer or decision',
+    branch: 'Branch chat',
+    branched: 'Branch created',
+    branchFailed: 'Could not branch the chat',
     clearFilter: 'Clear filter',
     cleanupArchive: 'Archive',
     cleanupCancel: 'Cancel',
@@ -528,6 +536,9 @@ const MESSAGES = {
     ageMonth: 'mån',
     attention: 'Behöver dig',
     attentionHint: 'Väntar på ditt svar eller beslut',
+    branch: 'Förgrena chatten',
+    branched: 'Gren skapad',
+    branchFailed: 'Kunde inte förgrena chatten',
     clearFilter: 'Rensa filter',
     cleanupArchive: 'Arkivera',
     cleanupCancel: 'Avbryt',
@@ -845,20 +856,140 @@ function needsAnswer(row, status) {
 }
 
 /**
- * Raderna i sina tre sektioner. "Behöver dig" ligger överst och tar över raden
- * även om den är pinnad — en fråga som väntar är viktigare än pin-ordningen,
- * och att visa samma rad två gånger vore att ljuga om hur många som väntar.
+ * Förälderraden en gren hör under, eller null för en rot.
+ *
+ * `/new` och den dagliga rotationen bär `parent_session_id` för släktskapet men
+ * sätter `_reset_from`: de är nya samtal, inte grenar. En riktig `/branch`
+ * skriver `_branched_from`. Underagenter är aldrig grenar i listan.
+ */
+function branchParentOf(row) {
+  if (!row) return null
+  if (row.source === 'subagent' || row.is_internal_child === true) return null
+  if (String(row._reset_from || '').trim()) return null
+
+  const branched = String(row._branched_from || '').trim()
+  if (branched) return branched
+
+  return String(row.parent_session_id || '').trim() || null
+}
+
+/**
+ * Raderna i sina tre sektioner, med grenar indragna under sin förälder.
+ *
+ * En gren är alltid under förälder-chatten: föräldern bestämmer sektionen, så
+ * en pinnad förälder bär sina grenar i Pinnade och en gren som väntar på svar
+ * lyfter hela trädet till "Behöver dig" i stället för att rivas loss från sin
+ * förälder. Trädet sorteras som en enhet efter sin friskaste aktivitet, så en
+ * ny gren lyfter hela grenen och inte bara sin egen rad.
+ *
+ * En cykel i förälderlänkarna (trasig data) bryts: den raden blir rot.
  */
 function groupRows(rows, view, live) {
   const decorated = applyView(rows, view).map(row => ({ row, status: statusOf(row, live) }))
+  const byId = new Map()
+
+  for (const item of decorated) {
+    const id = String(item.row?.id || '')
+    if (id) byId.set(id, item)
+  }
+
+  // Barn per förälder, men bara när föräldern finns i samma lista. En gren vars
+  // förälder ligger utanför fönstret (eller är filtrerad) ritas som rot.
+  const childrenByParent = new Map()
+  const attached = new Set()
+
+  for (const item of decorated) {
+    const id = String(item.row?.id || '')
+    const parentId = branchParentOf(item.row)
+    if (!id || !parentId || parentId === id || !byId.has(parentId)) continue
+
+    const trail = new Set([id])
+    let cursor = parentId
+    let cyclic = false
+
+    while (cursor) {
+      if (trail.has(cursor)) {
+        cyclic = true
+        break
+      }
+      trail.add(cursor)
+      cursor = branchParentOf(byId.get(cursor)?.row)
+    }
+
+    if (cyclic) continue
+
+    const siblings = childrenByParent.get(parentId) || []
+    siblings.push(item)
+    childrenByParent.set(parentId, siblings)
+    attached.add(id)
+  }
+
+  const sort = view?.sort || VIEW_DEFAULT.sort
+  const facts = new Map()
+
+  const measure = item => {
+    const id = String(item.row?.id || '')
+    const known = facts.get(id)
+    if (known) return known
+
+    const active = Number(item.row?.last_active || 0)
+    const fact = {
+      newest: active,
+      oldest: active,
+      unread: item.row?.unread === true,
+      waiting: needsAnswer(item.row, item.status)
+    }
+
+    facts.set(id, fact)
+
+    for (const child of childrenByParent.get(id) || []) {
+      const below = measure(child)
+      fact.newest = Math.max(fact.newest, below.newest)
+      fact.oldest = Math.min(fact.oldest, below.oldest)
+      fact.unread = fact.unread || below.unread
+      fact.waiting = fact.waiting || below.waiting
+    }
+
+    return fact
+  }
+
+  const roots = decorated.filter(item => !attached.has(String(item.row?.id || '')))
+  roots.forEach(measure)
+
+  const rank = item =>
+    facts.get(String(item.row?.id || '')) || { newest: 0, oldest: 0, unread: false, waiting: false }
+
+  const ordered = [...roots].sort((left, right) => {
+    const a = rank(left)
+    const b = rank(right)
+
+    if (sort === 'oldest') return a.oldest - b.oldest
+    if (sort === 'unread') return Number(b.unread) - Number(a.unread) || b.newest - a.newest
+
+    return b.newest - a.newest
+  })
+
   const attention = []
   const pinned = []
   const recents = []
 
-  for (const item of decorated) {
-    if (needsAnswer(item.row, item.status)) attention.push(item)
-    else if (item.row.pinned) pinned.push(item)
-    else recents.push(item)
+  for (const root of ordered) {
+    const entries = []
+
+    const walk = (item, depth) => {
+      entries.push({ ...item, depth, rootRow: root.row })
+
+      for (const child of childrenByParent.get(String(item.row?.id || '')) || []) {
+        walk(child, depth + 1)
+      }
+    }
+
+    walk(root, 0)
+
+    const fact = rank(root)
+    if (fact.waiting) attention.push(...entries)
+    else if (root.row.pinned) pinned.push(...entries)
+    else recents.push(...entries)
   }
 
   return { all: rows.length, attention, pinned, recents, total: decorated.length }
@@ -1551,8 +1682,9 @@ function MoveToProjectItems({ onMove, row, t }) {
   })
 }
 
-function SessionMenu({ onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, onlyThis, row, t }) {
-  const pinned = Boolean(row.pinned)
+function SessionMenu({ onArchive, onBranch, onMove, onOnlyPlatform, onOpen, onTogglePin, onlyThis, pinRow, row, t }) {
+  const pinnedRow = pinRow || row
+  const pinned = Boolean(pinnedRow.pinned)
 
   return jsxs(ContextMenuContent, {
     className: 'w-52',
@@ -1577,6 +1709,17 @@ function SessionMenu({ onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, o
           ]
         })
       }),
+      jsx(ContextMenuSeparator, {}),
+      jsx(ContextMenuItem, {
+        onSelect: () => onBranch(row),
+        children: jsxs('span', {
+          className: 'flex items-center gap-2',
+          children: [
+            jsx(Codicon, { name: 'repo-forked', size: '0.8125rem' }),
+            jsx('span', { children: t('branch') })
+          ]
+        })
+      }),
       jsx(ContextMenuItem, {
         onSelect: () => onOnlyPlatform(row),
         children: jsxs('span', {
@@ -1593,7 +1736,7 @@ function SessionMenu({ onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, o
       }),
       jsx(ContextMenuSeparator, {}),
       jsx(ContextMenuItem, {
-        onSelect: () => onTogglePin(row),
+        onSelect: () => onTogglePin(pinnedRow),
         children: jsxs('span', {
           className: 'flex items-center gap-2',
           children: [
@@ -1736,8 +1879,11 @@ function RowCounts({ row, t }) {
   })
 }
 
-function SessionRow({ focusedId, onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, row, status, t, view }) {
-  const pinned = Boolean(row.pinned)
+function SessionRow({ depth = 0, focusedId, onArchive, onBranch, onMove, onOnlyPlatform, onOpen, onTogglePin, rootRow, row, status, t, view }) {
+  // En gren hör till sin förälder: pin-statusen är trädets, så Pinnade bär
+  // hela grenen och en pin-knapp på en gren pinner förälder-chatten.
+  const pinRow = rootRow || row
+  const pinned = Boolean(pinRow.pinned)
   const unread = row?.unread === true
   const focused = isFocusedRow(row, focusedId)
   const source = platformOf(row)
@@ -1775,6 +1921,7 @@ function SessionRow({ focusedId, onArchive, onMove, onOnlyPlatform, onOpen, onTo
               'aria-current': focused ? 'true' : undefined,
               'data-focused': focused ? 'true' : undefined,
               'data-status': status || undefined,
+              'data-branch-depth': depth > 0 ? String(depth) : undefined,
               'data-session-id': row.id,
               className: `relative flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-[6px] py-1 pl-2 text-left ${
                 waiting ? '' : 'hover:bg-(--ui-control-hover-background)'
@@ -1813,6 +1960,16 @@ function SessionRow({ focusedId, onArchive, onMove, onOnlyPlatform, onOpen, onTo
                         top: 3,
                         width: 2
                       }
+                    })
+                  : null,
+                // Gren: ett litet hörn som leder in under förälderraden, och
+                // ett indrag per nivå — samma läsning som en tråd under en
+                // kanal i Discord. Hörnet är dekor, aldrig en egen rad.
+                depth > 0
+                  ? jsx('span', {
+                      'aria-hidden': 'true',
+                      className: 'shrink-0 rounded-bl-[3px] border-b border-l border-(--ui-stroke-secondary)',
+                      style: { height: 10, marginLeft: (depth - 1) * 12, width: 7 }
                     })
                   : null,
                 jsxs('span', {
@@ -1867,14 +2024,14 @@ function SessionRow({ focusedId, onArchive, onMove, onOnlyPlatform, onOpen, onTo
                   onClick: event => {
                     event.preventDefault()
                     event.stopPropagation()
-                    onTogglePin(row)
+                    onTogglePin(pinRow)
                   },
                   children: jsx(Codicon, { name: 'pin', size: '0.75rem' })
                 })
           ]
         })
       }),
-      jsx(SessionMenu, { onArchive, onMove, onOnlyPlatform, onOpen, onTogglePin, onlyThis, row, t })
+      jsx(SessionMenu, { onArchive, onBranch, onMove, onOnlyPlatform, onOpen, onTogglePin, onlyThis, pinRow, row, t })
     ]
   })
 }
@@ -2419,6 +2576,54 @@ function Pane() {
       })
   }, [])
 
+  /**
+   * Förgrena chatten: appens egen väg för en lagrad session är
+   * `session.branch_stored` — servern läser och kopierar hela historiken, så
+   * transkriptet går aldrig över tråden. Samma anropsform som appens egen
+   * "Branch from here" (`source: 'desktop'`, stabilit idempotency-nyckel), så
+   * ett tappat svar aldrig ger två grenar. Grenen öppnas direkt, precis som
+   * appens egen radmeny gör, och listan hämtas om så den nya raden syns under
+   * föräldern.
+   */
+  const branchingRef = useRef(null)
+
+  const branch = useCallback(
+    row => {
+      const id = row?.id
+      if (!id || branchingRef.current) return
+
+      branchingRef.current = id
+
+      const key = `branch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+
+      Promise.resolve(
+        host.request('session.branch_stored', {
+          cols: 96,
+          source: 'desktop',
+          parent_session_id: id,
+          idempotency_key: key,
+          ...profileArg(row)
+        })
+      )
+        .then(result => {
+          const child = result?.stored_session_id || result?.session_id
+          if (!child) throw new Error('no branch session was created')
+
+          host.notify?.({ durationMs: 2_000, kind: 'success', message: tr('branched') })
+          refresh()
+          host.openSession?.(child, {
+            ...(row.profile ? { profile: row.profile } : {}),
+            intent: 'in-place'
+          })
+        })
+        .catch(error => host.notifyError?.(error, tr('branchFailed')))
+        .finally(() => {
+          branchingRef.current = null
+        })
+    },
+    [refresh]
+  )
+
   const retry = useCallback(() => {
     setBust(value => value + 1)
   }, [])
@@ -2487,6 +2692,7 @@ function Pane() {
     families,
     focusedId: focusedSessionId,
     onArchive: archive,
+    onBranch: branch,
     onChange: setView,
     onCleanup: startCleanup,
     onClear: clearView,
@@ -2624,7 +2830,7 @@ function Pane() {
                   }),
                   !collapsed.attention &&
                     rows.attention.map(item =>
-                      jsx(SessionRow, { row: item.row, status: item.status, ...rowProps }, durableId(item.row))
+                      jsx(SessionRow, { depth: item.depth, rootRow: item.rootRow, row: item.row, status: item.status, ...rowProps }, durableId(item.row))
                     )
                 ]
               })
@@ -2648,7 +2854,7 @@ function Pane() {
                   }),
                   !collapsed.pinned &&
                     rows.pinned.map(item =>
-                      jsx(SessionRow, { row: item.row, status: item.status, ...rowProps }, durableId(item.row))
+                      jsx(SessionRow, { depth: item.depth, rootRow: item.rootRow, row: item.row, status: item.status, ...rowProps }, durableId(item.row))
                     )
                 ]
               })
@@ -2672,7 +2878,7 @@ function Pane() {
                   }),
                   !collapsed.recents &&
                     rows.recents.map(item =>
-                      jsx(SessionRow, { row: item.row, status: item.status, ...rowProps }, durableId(item.row))
+                      jsx(SessionRow, { depth: item.depth, rootRow: item.rootRow, row: item.row, status: item.status, ...rowProps }, durableId(item.row))
                     )
                 ]
               })
@@ -2847,6 +3053,7 @@ export const __test = {
   StatusFlag,
   applyView,
   archiveMany,
+  branchParentOf,
   cleanupCategories,
   cleanupCutoff,
   cleanupTargets,

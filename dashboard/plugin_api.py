@@ -93,6 +93,11 @@ _FIELDS = (
     "started_at",
     "message_count",
     "_lineage_root_id",
+    # Gren-relationen: panelen ritar en gren under sin förälder och skiljer en
+    # riktig gren från /new och rotationsrader (som bär `_reset_from`).
+    "parent_session_id",
+    "_branched_from",
+    "_reset_from",
 )
 
 _PREVIEW_LIMIT = 240
@@ -122,6 +127,9 @@ _WIRE_COLUMNS = (
     "k",  # kanban packat: open | running << 10 | waiting << 20
     "u",  # turn ("working" / "stalled" / "")
     "g",  # subagents
+    "n",  # parent_session_id — föräldern en gren hör under
+    "b",  # _branched_from — grenmarkören (/branch)
+    "r",  # _reset_from — /new eller rotation, ingen gren
 )
 
 _FLAG_PINNED = 1
@@ -171,6 +179,9 @@ def _wire_row(row: dict[str, object]) -> list[object]:
         _kanban_packed(row.get("kanban")),
         row.get("turn") or "",
         int(_number(row.get("subagents"))),
+        row.get("parent_session_id") or "",
+        row.get("_branched_from") or "",
+        row.get("_reset_from") or "",
     ]
 
 

@@ -28,7 +28,9 @@ All notable changes follow Semantic Versioning.
   `session.mutate` with operation `rename`, with the row's `runtime_revision`
   (wire column `x`) as the fence. A stale revision gets one retry at the
   owner's named revision; an unchanged title sends nothing.
-- **Docs.** Two screenshots: the branch tree under its parent and the view
+- **Docs.** Five screenshots, all cut to clean row boundaries and drawn as the
+  same card (rounded corners, hairline border, soft shadow): the session list,
+  Needs you, recent rows, the branch drawn under its parent, and the view
   menu.
 
 ## 1.0.2 - 2026-12-25

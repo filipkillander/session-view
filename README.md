@@ -134,7 +134,7 @@ confirmation.
 
 ![Recent rows: status word, platform and age](assets/screenshots/03-recent-rows.png)
 
-![A branch drawn under its pinned parent, indented with an elbow](assets/screenshots/04-branch-under-parent.png)
+![A branch drawn under its parent row, indented with an elbow](assets/screenshots/04-branch-under-parent.png)
 
 ![The view menu: filters, sort, clear filter and the archive sweeps](assets/screenshots/05-view-menu.png)
 

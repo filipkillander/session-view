@@ -128,15 +128,13 @@ confirmation.
 
 ## Screenshots
 
-![The pane: needs-you, pinned, recent](assets/screenshots/01-session-list.png)
+<p align="center">
+  <img src="assets/screenshots/01-branch-under-parent.png" width="47%" alt="A branch drawn under its parent row, indented with an elbow">
+  <img src="assets/screenshots/02-view-menu.png" width="47%" alt="The view menu: filters, sort, clear filter and the archive sweeps">
+</p>
 
-![Needs you with a card waiting](assets/screenshots/02-needs-you.png)
-
-![Recent rows: status word, platform and age](assets/screenshots/03-recent-rows.png)
-
-![A branch drawn under its parent row, indented with an elbow](assets/screenshots/04-branch-under-parent.png)
-
-![The view menu: filters, sort, clear filter and the archive sweeps](assets/screenshots/05-view-menu.png)
+*Left: a branch indented under its parent row. Right: the view menu — filters,
+sort, clear filter and the archive sweeps.*
 
 ## Architecture
 
